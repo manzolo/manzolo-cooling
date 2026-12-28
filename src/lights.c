@@ -552,7 +552,7 @@ mc_light_apply (const McLightPort *port, const McLight *light, GError **error)
   /* the device keeps a brightness of its own, which another program may
    * have left at nothing: an effect alone would then show no light */
   guint8 brightness[2] = { channel, light->brightness };
-  guint colours = mode_colours[light->mode], used = 8;
+  guint colours = mode_colours[light->mode], used = 8, dim;
   struct stat what;
   gboolean device, ok;
   gint fd;
@@ -575,14 +575,22 @@ mc_light_apply (const McLightPort *port, const McLight *light, GError **error)
   effect[5] = 0x01;                        /* forward */
   effect[6] = light->mode != 0 && colours == 0 ? 0x01 : 0x00;   /* colours of its own */
   effect[7] = 0xff;
+  /* An effect with colours of ours is dimmed in the colours: the device was
+   * seen to take its own brightness as on or off, 5 looking the same as 100.
+   * It is then told "full". An effect with colours of its own (the rainbow)
+   * has only that brightness to go by. */
+  if (colours >= 1 && light->brightness > 0)
+    brightness[1] = 100;
   if (colours >= 1)
     {
-      memcpy (effect + used, light->color, 3);
+      for (dim = 0; dim < 3; dim++)
+        effect[used + dim] = (guint8) (light->color[dim] * light->brightness / 100);
       used += 3;
     }
   if (colours >= 2)
     {
-      memcpy (effect + used, light->color2, 3);
+      for (dim = 0; dim < 3; dim++)
+        effect[used + dim] = (guint8) (light->color2[dim] * light->brightness / 100);
       used += 3;
     }
 

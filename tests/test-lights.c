@@ -63,9 +63,10 @@ main (void)
   {
     static const guint8 reset[] = { 0x00, 0x37, 0x01 }, begin[] = { 0x00, 0x34, 0x01 }, state[] = { 0x00, 0x38, 0x01, 0x01 };
     static const guint8 effect[] = { 0x00, 0x35, 0x01, 0x00, 20, 0x02, 0x02, 0x01, 0x00, 0xff,
-                                     0xff, 0x80, 0x00, 0x00, 0x00, 0xff, 0x00 };
+                                     0x66, 0x33, 0x00, 0x00, 0x00, 0x66, 0x00 };   /* the colours at 40% */
     static const guint8 commit[] = { 0x00, 0x33, 0xff, 0x00 };
-    static const guint8 bright[] = { 0x00, 0x39, 0x01, 40 };
+    /* the brightness of the device itself is full: it is on or off, the colours do the rest */
+    static const guint8 bright[] = { 0x00, 0x39, 0x01, 100 };
 
     g_assert_cmpmem (bytes, sizeof reset, reset, sizeof reset);
     g_assert_cmpmem (bytes + 65, sizeof begin, begin, sizeof begin);
@@ -100,6 +101,28 @@ main (void)
   g_assert_null (mc_config_parse ("[light x]\nmode=fixed\ncolor=#ff00\n", NULL));
   g_assert_null (mc_config_parse ("[light x]\nmode=fixed\nspeed=ludicrous\n", NULL));
   g_assert_null (mc_config_parse ("[light x]\nmode=fixed\nleds=500\n", NULL));
+  /* the rainbow has no colours of ours to dim: the brightness of the device is all there is;
+   * and nothing at all is nothing for both */
+  {
+    McConfig *other = mc_config_parse ("[light corsair-lnp@FAKE01/led2]\nmode=rainbow\nbrightness=40\n", NULL);
+    guint8 *told;
+    gsize told_length;
+
+    g_free (written (&told_length));
+    g_assert_true (mc_light_apply (port, other->lights->pdata[0], NULL));
+    told = written (&told_length);
+    g_assert_cmpint (told[260 + 1], ==, 0x39);
+    g_assert_cmpint (told[260 + 3], ==, 40);
+    g_free (told);
+    mc_config_free (other);
+    other = mc_config_parse ("[light corsair-lnp@FAKE01/led2]\nmode=fixed\ncolor=#ff0000\nbrightness=0\n", NULL);
+    g_assert_true (mc_light_apply (port, other->lights->pdata[0], NULL));
+    told = written (&told_length);
+    g_assert_cmpint (told[260 + 3], ==, 0);
+    g_assert_cmpint (told[195 + 10], ==, 0);
+    g_free (told);
+    mc_config_free (other);
+  }
   g_assert_null (mc_config_parse ("[light x]\nmode=fixed\nbrightness=300\n", NULL));
   g_assert_null (mc_config_parse ("[light x]\nmode=fixed\nshine=3\n", NULL));
 
