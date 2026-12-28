@@ -67,6 +67,7 @@ struct _McEngine
   gchar       *hwmon_root;
   gboolean     dry;
   gboolean     stale;        /* something was not found: look again */
+  gint64       looked_at;    /* and every so often anyway: hardware appears */
   GHashTable  *states;       /* channel id -> State */
   GHashTable  *blind;        /* names of the curves that see no sensor */
   GHashTable  *seen;         /* curve name -> Seen */
@@ -469,6 +470,12 @@ mc_engine_tick (McEngine *engine, gint64 now)
 {
   guint i;
 
+  /* a module loaded while we run, a disk plugged in */
+  if (now - engine->looked_at >= 30)
+    {
+      engine->stale = TRUE;
+      engine->looked_at = now;
+    }
   look_again (engine);
   look_at_processor (engine);
   /* each curve looks once, whoever follows it */

@@ -84,6 +84,12 @@ fake_machine (void)
   fake_chip (root, "hwmon1", "nvme", "nvme0");
   fake_set (root, "hwmon1", "temp1_input", "31850");
   fake_set (root, "hwmon1", "temp1_label", "Composite");
+  {
+    gchar *model = g_build_filename (root, "devices", "nvme0", "model", NULL);
+
+    g_assert_true (g_file_set_contents (model, "Fake Disk 1TB   \n", -1, NULL));
+    g_free (model);
+  }
   fake_chip (root, "hwmon2", "nvme", "nvme1");
   fake_set (root, "hwmon2", "temp1_input", "42850");
   fake_set (root, "hwmon2", "temp10_input", "50000");
@@ -93,6 +99,27 @@ fake_machine (void)
   fake_set (root, "hwmon6", "temp4_input", "-40000");
   fake_set (root, "hwmon6", "temp4_label", "T_Sensor");
 
+  /* a /sys with one disk on a SATA port, one on USB, and the name of the board */
+  {
+    gchar *sys = g_build_filename (root, "sys", NULL);
+    gchar *blocks = g_build_filename (sys, "block", NULL);
+    gchar *dmi = g_build_filename (sys, "class", "dmi", "id", NULL);
+    gchar *sda = g_build_filename (blocks, "sda", NULL), *sdd = g_build_filename (blocks, "sdd", NULL);
+    gchar *vendor = g_build_filename (dmi, "board_vendor", NULL);
+
+    g_assert_cmpint (g_mkdir_with_parents (blocks, 0755), ==, 0);
+    g_assert_cmpint (g_mkdir_with_parents (dmi, 0755), ==, 0);
+    g_assert_cmpint (symlink ("../devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda", sda), ==, 0);
+    g_assert_cmpint (symlink ("../devices/pci0000:00/0000:00:14.0/usb2/2-5/host6/block/sdd", sdd), ==, 0);
+    g_assert_true (g_file_set_contents (vendor, "Fake Boards Inc.\n", -1, NULL));
+    g_setenv ("MANZOLO_COOLING_SYS", sys, TRUE);
+    g_free (vendor);
+    g_free (sda);
+    g_free (sdd);
+    g_free (dmi);
+    g_free (blocks);
+    g_free (sys);
+  }
   fake_chip (root, "hwmon7", "nct6798", "nct6775.656");
   fake_set (root, "hwmon7", "pwm3", "70");
   fake_set (root, "hwmon7", "pwm3_enable", "5");

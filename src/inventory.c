@@ -99,6 +99,7 @@ sensor_free (gpointer data)
 
   g_free (sensor->id);
   g_free (sensor->label);
+  g_free (sensor->device);
   g_free (sensor->path);
   g_free (sensor);
 }
@@ -293,7 +294,14 @@ static void
 scan_chip (McInventory *inventory, const Chip *chip)
 {
   GPtrArray *numbers = numbers_of (chip->dir, "temp", "_input");
+  gchar *model_path = g_build_filename (chip->dir, "device", "model", NULL);
+  gchar *model = read_text (model_path);
   guint i;
+
+  /* a disk says which one it is */
+  g_free (model_path);
+  if (model != NULL && *model == '\0')
+    g_clear_pointer (&model, g_free);
 
   for (i = 0; i < numbers->len; i++)
     {
@@ -302,10 +310,12 @@ scan_chip (McInventory *inventory, const Chip *chip)
 
       sensor->id = g_strdup_printf ("%s/temp%d", chip->id, n);
       sensor->label = chip_label (chip, "temp", n);
+      sensor->device = g_strdup (model);
       sensor->path = chip_file (chip, "temp", n, "_input");
       g_ptr_array_add (inventory->sensors, sensor);
     }
   g_ptr_array_free (numbers, TRUE);
+  g_free (model);
 
   numbers = numbers_of (chip->dir, "pwm", "");
   for (i = 0; i < numbers->len; i++)

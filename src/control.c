@@ -52,6 +52,66 @@ set_double (GKeyFile *file, const gchar *group, const gchar *key, gdouble value)
   g_key_file_set_string (file, group, key, g_ascii_formatd (text, sizeof text, "%.1f", value));
 }
 
+/* What this machine has and the regulator cannot see yet, as far as it can
+ * tell: each is a section "hint NAME" the panel knows the words for.
+ * MANZOLO_COOLING_SYS is /sys, or a folder made like it. */
+static void
+hints (GKeyFile *file, McInventory *inventory)
+{
+  const gchar *sys = g_getenv ("MANZOLO_COOLING_SYS") != NULL ? g_getenv ("MANZOLO_COOLING_SYS") : "/sys";
+  gchar *blocks = g_build_filename (sys, "block", NULL);
+  gchar *vendor_path = g_build_filename (sys, "class", "dmi", "id", "board_vendor", NULL);
+  gchar *vendor = NULL;
+  GDir *folder = g_dir_open (blocks, 0, NULL);
+  GString *disks = g_string_new (NULL);
+  gboolean drivetemp = FALSE, board = FALSE;
+  const gchar *name;
+  guint i;
+
+  for (i = 0; i < inventory->sensors->len; i++)
+    {
+      const gchar *id = ((McSensor *) inventory->sensors->pdata[i])->id;
+
+      drivetemp = drivetemp || g_str_has_prefix (id, "drivetemp");
+    }
+  for (i = 0; i < inventory->fans->len; i++)
+    {
+      const gchar *id = ((McFan *) inventory->fans->pdata[i])->id;
+
+      board = board || g_str_has_prefix (id, "nct") || g_str_has_prefix (id, "it87")
+              || g_str_has_prefix (id, "f71") || g_str_has_prefix (id, "w83");
+    }
+
+  /* disks on a SATA port, which tell their temperature only to drivetemp */
+  while (folder != NULL && (name = g_dir_read_name (folder)) != NULL)
+    {
+      gchar *path = g_build_filename (blocks, name, NULL);
+      gchar *target = g_file_read_link (path, NULL);
+
+      if (target != NULL && strstr (target, "/ata") != NULL && strstr (target, "/usb") == NULL)
+        g_string_append_printf (disks, "%s%s", disks->len > 0 ? " " : "", name);
+      g_free (target);
+      g_free (path);
+    }
+  if (folder != NULL)
+    g_dir_close (folder);
+  if (disks->len > 0 && !drivetemp)
+    g_key_file_set_string (file, "hint drivetemp", "disks", disks->str);
+
+  /* a desktop board whose own fan chip is not shown by the kernel */
+  if (!board && g_file_get_contents (vendor_path, &vendor, NULL, NULL))
+    {
+      g_strstrip (vendor);
+      if (*vendor != '\0')
+        g_key_file_set_string (file, "hint board", "vendor", vendor);
+    }
+
+  g_free (vendor);
+  g_free (vendor_path);
+  g_free (blocks);
+  g_string_free (disks, TRUE);
+}
+
 static gchar *
 status_text (McEngine *engine, gboolean may_write)
 {
@@ -75,6 +135,8 @@ status_text (McEngine *engine, gboolean may_write)
       gint fan, load;
 
       g_key_file_set_string (file, group, "label", sensor->label != NULL ? sensor->label : "");
+      if (sensor->device != NULL)
+        g_key_file_set_string (file, group, "device", sensor->device);
       if (mc_sensor_read (sensor, &celsius))
         set_double (file, group, "celsius", celsius);
       if (mc_nvidia_details (sensor, &fan, &watts, &load))
@@ -151,6 +213,7 @@ status_text (McEngine *engine, gboolean may_write)
       g_free (group);
     }
 
+  hints (file, inventory);
   text = g_key_file_to_data (file, NULL, NULL);
   g_key_file_free (file);
   return text;

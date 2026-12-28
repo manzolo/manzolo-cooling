@@ -17,6 +17,8 @@ typedef struct
   gchar     *id;
   GtkWidget *row, *name, *detail, *rpm, *level, *percent, *toggle, *scale, *calibrate;
   gchar     *shown_name;
+  GtkWidget *picture;
+  gboolean   pump;
   guint      send_source;   /* the speed by hand, told when the hand stops */
   gint64     touched;       /* when the person last moved something here */
 } Row;
@@ -24,7 +26,9 @@ typedef struct
 struct _Panel
 {
   GtkWidget *window, *header, *outer, *stack, *profile, *fans, *sensors, *chart;
-  GtkWidget *message, *message_bar, *offline, *read_only, *gpus;
+  GtkWidget *message, *message_bar, *offline, *read_only, *gpus, *more;
+  GtkWidget *hottest[8];   /* of each kind of thing, the label with its hottest sensor */
+  gchar     *more_key;
   McClient  *client;
   GHashTable *rows;      /* channel id -> Row */
   GHashTable *values;    /* sensor id -> the label with its temperature */
@@ -49,6 +53,210 @@ typedef struct
 } Dot;
 
 static void refresh (Panel *panel);
+
+/* ---- the little drawings ---- */
+
+typedef enum
+{
+  KIND_CPU,
+  KIND_GPU,
+  KIND_DISK,
+  KIND_MEMORY,
+  KIND_BOARD,
+  KIND_CONTROLLER,
+  KIND_OTHER,
+  KIND_PUMP,      /* only a drawing: no sensor is of this kind */
+} Kind;
+
+static const gchar *const kind_names[] = {
+  N_("Processor"), N_("Graphics card"), N_("Disks"), N_("Memory"), N_("Motherboard"), N_("Fan controller"), N_("Other"),
+};
+
+static Kind
+kind_of (const gchar *id)
+{
+  static const struct { const gchar *prefix; Kind kind; } known[] = {
+    { "coretemp", KIND_CPU }, { "k10temp", KIND_CPU }, { "zenpower", KIND_CPU }, { "cpu_thermal", KIND_CPU },
+    { "nvidia", KIND_GPU }, { "amdgpu", KIND_GPU }, { "radeon", KIND_GPU }, { "nouveau", KIND_GPU },
+    { "nvme", KIND_DISK }, { "drivetemp", KIND_DISK },
+    { "jc42", KIND_MEMORY }, { "spd5118", KIND_MEMORY },
+    { "asusec", KIND_BOARD }, { "nct", KIND_BOARD }, { "it87", KIND_BOARD }, { "acpitz", KIND_BOARD },
+    { "pch_", KIND_BOARD }, { "asus", KIND_BOARD }, { "gigabyte", KIND_BOARD },
+    { "corsaircpro", KIND_CONTROLLER }, { "corsair", KIND_CONTROLLER }, { "nzxt", KIND_CONTROLLER },
+    { "aquacomputer", KIND_CONTROLLER },
+  };
+  guint i;
+
+  for (i = 0; i < G_N_ELEMENTS (known); i++)
+    if (g_str_has_prefix (id, known[i].prefix))
+      return known[i].kind;
+  return KIND_OTHER;
+}
+
+static void
+rounded (cairo_t *cr, gdouble x, gdouble y, gdouble w, gdouble h, gdouble r)
+{
+  cairo_new_sub_path (cr);
+  cairo_arc (cr, x + w - r, y + r, r, -G_PI / 2, 0);
+  cairo_arc (cr, x + w - r, y + h - r, r, 0, G_PI / 2);
+  cairo_arc (cr, x + r, y + h - r, r, G_PI / 2, G_PI);
+  cairo_arc (cr, x + r, y + r, r, G_PI, 3 * G_PI / 2);
+  cairo_close_path (cr);
+}
+
+static void
+blades (cairo_t *cr, gdouble cx, gdouble cy, gdouble r, guint count)
+{
+  guint i;
+
+  for (i = 0; i < count; i++)
+    {
+      gdouble a = i * 2 * G_PI / count;
+
+      cairo_new_sub_path (cr);
+      cairo_move_to (cr, cx + cos (a) * r * 0.22, cy + sin (a) * r * 0.22);
+      cairo_curve_to (cr, cx + cos (a + 0.9) * r * 0.55, cy + sin (a + 0.9) * r * 0.55,
+                      cx + cos (a + 0.9) * r * 0.95, cy + sin (a + 0.9) * r * 0.95,
+                      cx + cos (a + 0.25) * r * 0.86, cy + sin (a + 0.25) * r * 0.86);
+      cairo_curve_to (cr, cx + cos (a + 0.1) * r * 0.6, cy + sin (a + 0.1) * r * 0.6,
+                      cx + cos (a) * r * 0.4, cy + sin (a) * r * 0.4,
+                      cx + cos (a) * r * 0.22, cy + sin (a) * r * 0.22);
+      cairo_fill (cr);
+    }
+}
+
+/* One of the drawings, in a square of 44 that is scaled to `size`. */
+static void
+draw_kind (cairo_t *cr, Kind kind, gdouble size)
+{
+  guint i;
+
+  cairo_save (cr);
+  cairo_scale (cr, size / 44.0, size / 44.0);
+  cairo_set_line_width (cr, 2);
+  cairo_set_line_cap (cr, CAIRO_LINE_CAP_ROUND);
+  cairo_set_line_join (cr, CAIRO_LINE_JOIN_ROUND);
+  switch (kind)
+    {
+    case KIND_CPU:
+      rounded (cr, 10, 10, 24, 24, 3);
+      cairo_stroke (cr);
+      rounded (cr, 16, 16, 12, 12, 1.5);
+      cairo_fill (cr);
+      for (i = 0; i < 4; i++)
+        {
+          gdouble at = 13.5 + i * 5.7;
+
+          cairo_move_to (cr, at, 4); cairo_line_to (cr, at, 10);
+          cairo_move_to (cr, at, 34); cairo_line_to (cr, at, 40);
+          cairo_move_to (cr, 4, at); cairo_line_to (cr, 10, at);
+          cairo_move_to (cr, 34, at); cairo_line_to (cr, 40, at);
+        }
+      cairo_stroke (cr);
+      break;
+    case KIND_GPU:
+      cairo_move_to (cr, 4, 8); cairo_line_to (cr, 4, 38);
+      cairo_stroke (cr);
+      rounded (cr, 4, 12, 37, 19, 3);
+      cairo_stroke (cr);
+      cairo_arc (cr, 16, 21.5, 6, 0, 2 * G_PI);
+      cairo_stroke (cr);
+      cairo_arc (cr, 31, 21.5, 6, 0, 2 * G_PI);
+      cairo_stroke (cr);
+      blades (cr, 16, 21.5, 6, 4);
+      blades (cr, 31, 21.5, 6, 4);
+      cairo_move_to (cr, 10, 31); cairo_line_to (cr, 10, 35); cairo_line_to (cr, 24, 35); cairo_line_to (cr, 24, 31);
+      cairo_stroke (cr);
+      break;
+    case KIND_DISK:
+      rounded (cr, 8, 5, 28, 34, 4);
+      cairo_stroke (cr);
+      cairo_arc (cr, 22, 19, 9, 0, 2 * G_PI);
+      cairo_stroke (cr);
+      cairo_arc (cr, 22, 19, 2, 0, 2 * G_PI);
+      cairo_fill (cr);
+      cairo_move_to (cr, 14, 33); cairo_line_to (cr, 22, 33);
+      cairo_stroke (cr);
+      cairo_arc (cr, 29, 33, 1.5, 0, 2 * G_PI);
+      cairo_fill (cr);
+      break;
+    case KIND_MEMORY:
+      rounded (cr, 3, 13, 38, 16, 2);
+      cairo_stroke (cr);
+      for (i = 0; i < 4; i++)
+        {
+          rounded (cr, 7 + i * 8.5, 17, 5.5, 7, 1);
+          cairo_fill (cr);
+        }
+      for (i = 0; i < 9; i++)
+        {
+          if (i == 4)
+            continue;
+          cairo_move_to (cr, 7 + i * 3.75, 29); cairo_line_to (cr, 7 + i * 3.75, 33);
+        }
+      cairo_stroke (cr);
+      break;
+    case KIND_BOARD:
+      rounded (cr, 6, 5, 32, 34, 3);
+      cairo_stroke (cr);
+      rounded (cr, 11, 10, 11, 11, 1.5);
+      cairo_stroke (cr);
+      cairo_move_to (cr, 27, 10); cairo_line_to (cr, 27, 21);
+      cairo_move_to (cr, 31, 10); cairo_line_to (cr, 31, 21);
+      cairo_move_to (cr, 11, 27); cairo_line_to (cr, 33, 27);
+      cairo_move_to (cr, 11, 32); cairo_line_to (cr, 26, 32);
+      cairo_stroke (cr);
+      cairo_arc (cr, 32, 33, 1.8, 0, 2 * G_PI);
+      cairo_fill (cr);
+      break;
+    case KIND_CONTROLLER:
+      cairo_arc (cr, 22, 22, 17, 0, 2 * G_PI);
+      cairo_stroke (cr);
+      blades (cr, 22, 22, 16, 5);
+      break;
+    case KIND_PUMP:
+      cairo_arc (cr, 20, 24, 13, 0, 2 * G_PI);
+      cairo_stroke (cr);
+      cairo_arc (cr, 20, 24, 4, 0, 2 * G_PI);
+      cairo_fill (cr);
+      /* the way out, upwards, and a drop */
+      cairo_move_to (cr, 20, 11); cairo_line_to (cr, 20, 5); cairo_line_to (cr, 38, 5);
+      cairo_stroke (cr);
+      cairo_move_to (cr, 38, 12);
+      cairo_curve_to (cr, 34, 18, 34, 22, 38, 22);
+      cairo_curve_to (cr, 42, 22, 42, 18, 38, 12);
+      cairo_fill (cr);
+      break;
+    default:   /* a thermometer */
+      rounded (cr, 18, 5, 8, 24, 4);
+      cairo_stroke (cr);
+      cairo_arc (cr, 22, 32, 7, 0, 2 * G_PI);
+      cairo_fill (cr);
+      cairo_move_to (cr, 22, 14); cairo_line_to (cr, 22, 30);
+      cairo_stroke (cr);
+      break;
+    }
+  cairo_restore (cr);
+}
+
+static gboolean
+on_draw_kind (GtkWidget *widget, cairo_t *cr, gpointer data)
+{
+  cairo_set_source_rgb (cr, 0.20, 0.56, 0.90);
+  draw_kind (cr, (Kind) GPOINTER_TO_INT (data), gtk_widget_get_allocated_width (widget));
+  return FALSE;
+}
+
+static GtkWidget *
+picture_of (Kind kind, gint size)
+{
+  GtkWidget *area = gtk_drawing_area_new ();
+
+  gtk_widget_set_size_request (area, size, size);
+  gtk_widget_set_valign (area, GTK_ALIGN_CENTER);
+  g_signal_connect (area, "draw", G_CALLBACK (on_draw_kind), GINT_TO_POINTER (kind));
+  return area;
+}
 
 /* ---- telling the regulator ---- */
 
@@ -249,6 +457,16 @@ dim_label (const gchar *text)
   return label;
 }
 
+static gboolean
+on_draw_row (GtkWidget *widget, cairo_t *cr, gpointer data)
+{
+  Row *row = data;
+
+  cairo_set_source_rgb (cr, 0.20, 0.56, 0.90);
+  draw_kind (cr, row->pump ? KIND_PUMP : KIND_CONTROLLER, gtk_widget_get_allocated_width (widget));
+  return FALSE;
+}
+
 static Row *
 row_new (Panel *panel, const gchar *id)
 {
@@ -269,6 +487,11 @@ row_new (Panel *panel, const gchar *id)
 
   gtk_grid_set_column_spacing (GTK_GRID (grid), 14);
   gtk_container_set_border_width (GTK_CONTAINER (grid), 10);
+  row->picture = gtk_drawing_area_new ();
+  gtk_widget_set_size_request (row->picture, 34, 34);
+  gtk_widget_set_valign (row->picture, GTK_ALIGN_CENTER);
+  g_signal_connect (row->picture, "draw", G_CALLBACK (on_draw_row), row);
+  gtk_grid_attach (GTK_GRID (grid), row->picture, -1, 0, 1, 1);
 
   row->name = gtk_label_new (NULL);
   gtk_widget_set_name (row->name, "fan-name");
@@ -364,6 +587,11 @@ row_fill (Row *row, GKeyFile *status, const gchar *group)
 
   g_free (row->shown_name);
   row->shown_name = g_strdup (name);
+  if (row->pump != pump)
+    {
+      row->pump = pump;
+      gtk_widget_queue_draw (row->picture);
+    }
   gtk_widget_set_sensitive (row->calibrate, row->panel->may_write && !pump
                                             && g_key_file_has_key (status, group, "rpm", NULL)
                                             && !g_key_file_get_boolean (status, group, "calibrating", NULL));
@@ -477,49 +705,240 @@ degrees (GKeyFile *status, const gchar *group)
   return shown;
 }
 
+/* The temperatures, a card for each kind of thing. A probe that is not
+ * plugged in is left out. */
 static void
 fill_sensors (Panel *panel, GKeyFile *status)
 {
   gchar **groups = groups_of (status, "sensor ");
-  gchar *key = g_strjoinv ("|", groups);
-  guint i;
+  GString *key = g_string_new (NULL);
+  gdouble hottest[G_N_ELEMENTS (kind_names)];
+  guint i, kind;
 
-  if (g_strcmp0 (key, panel->values_key) != 0)
+  for (i = 0; groups[i] != NULL; i++)
+    if (g_key_file_has_key (status, groups[i], "celsius", NULL))
+      g_string_append_printf (key, "%s|", groups[i]);
+
+  if (g_strcmp0 (key->str, panel->values_key) != 0)
     {
       g_hash_table_remove_all (panel->values);
       empty (panel->sensors);
-      for (i = 0; groups[i] != NULL; i++)
+      for (kind = 0; kind < G_N_ELEMENTS (kind_names); kind++)
         {
-          const gchar *id = groups[i] + strlen ("sensor ");
-          gchar *label = g_key_file_get_string (status, groups[i], "label", NULL);
-          GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
-          GtkWidget *name = gtk_label_new (label != NULL && *label != '\0' ? label : id);
-          GtkWidget *where = dim_label (label != NULL && *label != '\0' ? id : "");
-          GtkWidget *value = gtk_label_new (NULL);
+          GtkWidget *card = NULL, *rows = NULL;
+          gint line = 0;
 
-          gtk_container_set_border_width (GTK_CONTAINER (box), 6);
-          gtk_label_set_xalign (GTK_LABEL (name), 0);
-          gtk_widget_set_size_request (name, 220, -1);
-          gtk_box_pack_start (GTK_BOX (box), name, FALSE, FALSE, 0);
-          gtk_box_pack_start (GTK_BOX (box), where, TRUE, TRUE, 0);
-          gtk_box_pack_end (GTK_BOX (box), value, FALSE, FALSE, 0);
-          gtk_container_add (GTK_CONTAINER (panel->sensors), box);
-          g_hash_table_insert (panel->values, g_strdup (id), value);
-          g_free (label);
+          panel->hottest[kind] = NULL;
+          for (i = 0; groups[i] != NULL; i++)
+            {
+              const gchar *id = groups[i] + strlen ("sensor ");
+              gchar *label, *device, *text;
+              GtkWidget *name, *value;
+
+              if (kind_of (id) != kind || !g_key_file_has_key (status, groups[i], "celsius", NULL))
+                continue;
+              if (card == NULL)
+                {
+                  GtkWidget *head = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10), *title = gtk_label_new (NULL);
+                  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
+                  gchar *markup = g_markup_printf_escaped ("<b>%s</b>", _(kind_names[kind]));
+
+                  card = gtk_frame_new (NULL);
+                  gtk_widget_set_valign (card, GTK_ALIGN_START);
+                  g_object_set (box, "margin", 12, NULL);
+                  gtk_label_set_markup (GTK_LABEL (title), markup);
+                  g_free (markup);
+                  gtk_label_set_xalign (GTK_LABEL (title), 0);
+                  panel->hottest[kind] = gtk_label_new (NULL);
+                  gtk_box_pack_start (GTK_BOX (head), picture_of (kind, 40), FALSE, FALSE, 0);
+                  gtk_box_pack_start (GTK_BOX (head), title, TRUE, TRUE, 0);
+                  gtk_box_pack_end (GTK_BOX (head), panel->hottest[kind], FALSE, FALSE, 0);
+                  gtk_box_pack_start (GTK_BOX (box), head, FALSE, FALSE, 0);
+                  rows = gtk_grid_new ();
+                  gtk_grid_set_column_spacing (GTK_GRID (rows), 16);
+                  gtk_grid_set_row_spacing (GTK_GRID (rows), 3);
+                  gtk_box_pack_start (GTK_BOX (box), rows, FALSE, FALSE, 0);
+                  gtk_container_add (GTK_CONTAINER (card), box);
+                  gtk_container_add (GTK_CONTAINER (panel->sensors), card);
+                }
+              label = g_key_file_get_string (status, groups[i], "label", NULL);
+              device = g_key_file_get_string (status, groups[i], "device", NULL);
+              if (device != NULL && label != NULL && *label != '\0')
+                text = g_strdup_printf ("%s · %s", device, label);
+              else if (device != NULL)
+                text = g_strdup (device);
+              else if (label != NULL && *label != '\0')
+                text = g_strdup (label);
+              else if (kind == KIND_MEMORY)
+                text = g_strdup_printf (_("Module %d"), line + 1);
+              else
+                text = g_strdup (id);
+              name = dim_label (text);
+              gtk_label_set_ellipsize (GTK_LABEL (name), PANGO_ELLIPSIZE_END);
+              gtk_widget_set_hexpand (name, TRUE);
+              gtk_widget_set_tooltip_text (name, id);
+              value = gtk_label_new (NULL);
+              gtk_label_set_xalign (GTK_LABEL (value), 1);
+              gtk_grid_attach (GTK_GRID (rows), name, 0, line, 1, 1);
+              gtk_grid_attach (GTK_GRID (rows), value, 1, line++, 1, 1);
+              g_hash_table_insert (panel->values, g_strdup (id), value);
+              g_free (text);
+              g_free (device);
+              g_free (label);
+            }
         }
       gtk_widget_show_all (panel->sensors);
       g_free (panel->values_key);
-      panel->values_key = g_strdup (key);
+      panel->values_key = g_strdup (key->str);
     }
+
+  for (kind = 0; kind < G_N_ELEMENTS (kind_names); kind++)
+    hottest[kind] = -1000;
   for (i = 0; groups[i] != NULL; i++)
     {
-      gchar *text = degrees (status, groups[i]);
+      const gchar *id = groups[i] + strlen ("sensor ");
+      GtkWidget *value = g_hash_table_lookup (panel->values, id);
+      gchar *number = g_key_file_get_string (status, groups[i], "celsius", NULL), *text;
 
-      gtk_label_set_text (g_hash_table_lookup (panel->values, groups[i] + strlen ("sensor ")), text);
-      g_free (text);
+      if (value != NULL && number != NULL)
+        {
+          text = degrees (status, groups[i]);
+          gtk_label_set_text (GTK_LABEL (value), text);
+          g_free (text);
+          hottest[kind_of (id)] = MAX (hottest[kind_of (id)], g_ascii_strtod (number, NULL));
+        }
+      g_free (number);
+    }
+  for (kind = 0; kind < G_N_ELEMENTS (kind_names); kind++)
+    if (panel->hottest[kind] != NULL && hottest[kind] > -1000)
+      {
+        gchar *markup = g_strdup_printf ("<span size=\"x-large\" weight=\"bold\">%.0f °C</span>", hottest[kind]);
+
+        gtk_label_set_markup (GTK_LABEL (panel->hottest[kind]), markup);
+        g_free (markup);
+      }
+  g_string_free (key, TRUE);
+  g_strfreev (groups);
+}
+
+/* ---- what else the machine has ---- */
+
+static void
+more_entry (Panel *panel, Kind kind, const gchar *title, const gchar *text, const gchar *commands, const gchar *after)
+{
+  GtkWidget *frame = gtk_frame_new (NULL), *across = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6), *label;
+  gchar *markup = g_markup_printf_escaped ("<b>%s</b>", title);
+
+  g_object_set (across, "margin", 12, NULL);
+  gtk_box_pack_start (GTK_BOX (across), picture_of (kind, 40), FALSE, FALSE, 0);
+  gtk_widget_set_valign (gtk_container_get_children (GTK_CONTAINER (across))->data, GTK_ALIGN_START);
+  label = gtk_label_new (NULL);
+  gtk_label_set_markup (GTK_LABEL (label), markup);
+  g_free (markup);
+  gtk_label_set_xalign (GTK_LABEL (label), 0);
+  gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
+  label = gtk_label_new (text);
+  gtk_label_set_xalign (GTK_LABEL (label), 0);
+  gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
+  gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
+  if (commands != NULL)
+    {
+      PangoAttrList *mono = pango_attr_list_new ();
+
+      label = gtk_label_new (commands);
+      pango_attr_list_insert (mono, pango_attr_family_new ("monospace"));
+      gtk_label_set_attributes (GTK_LABEL (label), mono);
+      pango_attr_list_unref (mono);
+      gtk_label_set_xalign (GTK_LABEL (label), 0);
+      gtk_label_set_selectable (GTK_LABEL (label), TRUE);
+      g_object_set (label, "margin-top", 4, "margin-bottom", 4, NULL);
+      gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
+    }
+  if (after != NULL)
+    {
+      label = dim_label (after);
+      gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
+      gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
+    }
+  gtk_box_pack_start (GTK_BOX (across), box, TRUE, TRUE, 0);
+  gtk_container_add (GTK_CONTAINER (frame), across);
+  gtk_box_pack_start (GTK_BOX (panel->more), frame, FALSE, FALSE, 0);
+}
+
+/* What is there and is not used: what it is, why, and how to turn it on.
+ * Nothing is done from here. */
+static void
+fill_more (Panel *panel, GKeyFile *status)
+{
+  gchar **fans = groups_of (status, "fan ");
+  gchar *disks = g_key_file_get_string (status, "hint drivetemp", "disks", NULL);
+  gchar *vendor = g_key_file_get_string (status, "hint board", "vendor", NULL);
+  gchar *listed = g_strjoinv ("|", fans);
+  gchar *key = g_strconcat (disks != NULL ? disks : "", "#", vendor != NULL ? vendor : "", "#", listed, NULL);
+  guint i;
+
+  if (g_strcmp0 (key, panel->more_key) != 0)
+    {
+      empty (panel->more);
+      if (disks != NULL)
+        {
+          gchar *text = g_strdup_printf (_("The disks on the SATA ports (%s) tell their temperature only through a module "
+                                           "of the kernel that is not loaded. It only reads: nothing is written on the disks."), disks);
+
+          more_entry (panel, KIND_DISK, _("SATA disks without a temperature"), text,
+                      "sudo modprobe drivetemp\necho drivetemp | sudo tee /etc/modules-load.d/drivetemp.conf",
+                      _("They appear among the temperatures within half a minute. "
+                        "To go back: sudo modprobe -r drivetemp; sudo rm /etc/modules-load.d/drivetemp.conf"));
+          g_free (text);
+        }
+      if (vendor != NULL)
+        {
+          gchar *text = g_strdup_printf (_("The fan connectors of the motherboard (%s) are not shown by the kernel. "
+                                           "On most desktop boards they belong to a chip that the module nct6775 knows "
+                                           "(it87 on many Gigabyte boards)."), vendor);
+
+          more_entry (panel, KIND_BOARD, _("The fans of the motherboard are not visible"), text,
+                      "sudo modprobe nct6775",
+                      _("If the kernel answers that the resource is busy, the BIOS keeps that chip for itself: leave it so. "
+                        "Loading the module changes nothing by itself: the BIOS keeps driving those fans until you add them "
+                        "to the configuration. To go back: sudo modprobe -r nct6775"));
+          g_free (text);
+        }
+      if (fans[0] != NULL)
+        {
+          GString *text = g_string_new (_("These can be driven and are not in the configuration:"));
+
+          for (i = 0; fans[i] != NULL; i++)
+            {
+              g_string_append_printf (text, "\n  %s", fans[i] + strlen ("fan "));
+              if (g_key_file_has_key (status, fans[i], "rpm", NULL))
+                {
+                  g_string_append (text, ", ");
+                  g_string_append_printf (text, _("%d rpm"), g_key_file_get_integer (status, fans[i], "rpm", NULL));
+                }
+              if (g_key_file_get_boolean (status, fans[i], "firmware", NULL))
+                g_string_append_printf (text, ", %s", _("driven by the BIOS"));
+            }
+          more_entry (panel, KIND_CONTROLLER, _("Fans the regulator leaves alone"), text->str,
+                      "manzolo-coolingd --print-config",
+                      _("That command writes a section [channel …] for each of them: copy the ones you want into "
+                        "/etc/manzolo-cooling.conf, then: sudo systemctl reload manzolo-cooling. "
+                        "A fan the BIOS drives is given back to it when the regulator stops."));
+          g_string_free (text, TRUE);
+        }
+      if (disks == NULL && vendor == NULL && fans[0] == NULL)
+        gtk_box_pack_start (GTK_BOX (panel->more),
+                            dim_label (_("Everything the regulator found on this computer is in use.")), FALSE, FALSE, 0);
+      gtk_widget_show_all (panel->more);
+      g_free (panel->more_key);
+      panel->more_key = g_strdup (key);
     }
   g_free (key);
-  g_strfreev (groups);
+  g_free (listed);
+  g_free (vendor);
+  g_free (disks);
+  g_strfreev (fans);
 }
 
 static void
@@ -558,7 +977,13 @@ fill_gpus (Panel *panel, GKeyFile *status)
       gtk_label_set_xalign (GTK_LABEL (title), 0);
       g_free (text);
       g_free (label);
-      gtk_box_pack_start (GTK_BOX (panel->gpus), title, FALSE, FALSE, 0);
+      {
+        GtkWidget *head = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+
+        gtk_box_pack_start (GTK_BOX (head), picture_of (KIND_GPU, 56), FALSE, FALSE, 0);
+        gtk_box_pack_start (GTK_BOX (head), title, FALSE, FALSE, 0);
+        gtk_box_pack_start (GTK_BOX (panel->gpus), head, FALSE, FALSE, 0);
+      }
 
       grid = gtk_grid_new ();
       gtk_grid_set_column_spacing (GTK_GRID (grid), 24);
@@ -1107,6 +1532,7 @@ refresh (Panel *panel)
   fill_fans (panel, status);
   fill_sensors (panel, status);
   fill_gpus (panel, status);
+  fill_more (panel, status);
   g_clear_pointer (&panel->status, g_key_file_free);
   panel->status = status;
   fill_curves (panel, status);
@@ -1169,6 +1595,7 @@ on_destroy (GtkWidget *window, gpointer data)
   g_array_free (panel->points, TRUE);
   g_free (panel->curve);
   g_free (panel->gpus_key);
+  g_free (panel->more_key);
   mc_client_free (panel->client);
   g_free (panel->rows_key);
   g_free (panel->values_key);
@@ -1199,7 +1626,7 @@ mc_panel_new (GtkApplication *app)
   panel->dragged = -1;
 
   panel->window = gtk_application_window_new (app);
-  gtk_window_set_default_size (GTK_WINDOW (panel->window), 940, 560);
+  gtk_window_set_default_size (GTK_WINDOW (panel->window), 1040, 640);
   gtk_window_set_icon_name (GTK_WINDOW (panel->window), APP_ID);
   g_signal_connect (panel->window, "destroy", G_CALLBACK (on_destroy), panel);
 
@@ -1216,12 +1643,11 @@ mc_panel_new (GtkApplication *app)
 
   panel->profile = gtk_combo_box_text_new ();
   gtk_widget_set_name (panel->profile, "profile");
-  gtk_widget_set_tooltip_text (panel->profile, _("How eager the automatic fans are. It stays after a restart."));
+  gtk_widget_set_tooltip_text (panel->profile, _("Profile: how eager the automatic fans are. It stays after a restart."));
   for (i = 0; i < G_N_ELEMENTS (profile_ids); i++)
     gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (panel->profile), profile_ids[i], _(profile_names[i]));
   g_signal_connect (panel->profile, "changed", G_CALLBACK (on_profile), panel);
   gtk_header_bar_pack_end (GTK_HEADER_BAR (panel->header), panel->profile);
-  gtk_header_bar_pack_end (GTK_HEADER_BAR (panel->header), gtk_label_new (_("Profile")));
 
   /* fans and pump */
   page = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
@@ -1248,8 +1674,15 @@ mc_panel_new (GtkApplication *app)
   gtk_widget_set_size_request (panel->chart, -1, 190);
   g_signal_connect (panel->chart, "draw", G_CALLBACK (on_draw_chart), panel);
   gtk_box_pack_start (GTK_BOX (page), panel->chart, FALSE, FALSE, 0);
-  panel->sensors = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  panel->sensors = gtk_flow_box_new ();
   gtk_widget_set_name (panel->sensors, "sensors");
+  gtk_flow_box_set_selection_mode (GTK_FLOW_BOX (panel->sensors), GTK_SELECTION_NONE);
+  gtk_flow_box_set_min_children_per_line (GTK_FLOW_BOX (panel->sensors), 2);
+  gtk_flow_box_set_max_children_per_line (GTK_FLOW_BOX (panel->sensors), 3);
+  gtk_flow_box_set_homogeneous (GTK_FLOW_BOX (panel->sensors), TRUE);
+  gtk_flow_box_set_column_spacing (GTK_FLOW_BOX (panel->sensors), 8);
+  gtk_flow_box_set_row_spacing (GTK_FLOW_BOX (panel->sensors), 8);
+  gtk_widget_set_valign (panel->sensors, GTK_ALIGN_START);
   g_object_set (panel->sensors, "margin", 8, NULL);
   gtk_box_pack_start (GTK_BOX (page), scrolled (panel->sensors), TRUE, TRUE, 0);
   gtk_stack_add_titled (GTK_STACK (panel->stack), page, "temperatures", _("Temperatures"));
@@ -1298,6 +1731,12 @@ mc_panel_new (GtkApplication *app)
   g_object_set (panel->gpus, "margin", 18, NULL);
   gtk_stack_add_titled (GTK_STACK (panel->stack), panel->gpus, "nvidia", "NVIDIA");
 
+  /* what else there is */
+  panel->more = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
+  gtk_widget_set_name (panel->more, "more");
+  g_object_set (panel->more, "margin", 12, NULL);
+  gtk_stack_add_titled (GTK_STACK (panel->stack), scrolled (panel->more), "more", _("Other hardware"));
+
   /* what is said when something goes wrong */
   panel->message_bar = gtk_revealer_new ();
   panel->message = gtk_label_new (NULL);
@@ -1326,4 +1765,46 @@ mc_panel_new (GtkApplication *app)
   refresh (panel);
   panel->timer = g_timeout_add_seconds (2, on_timer, panel);
   return panel->window;
+}
+
+typedef struct
+{
+  GtkWidget *window;
+  gchar *file;
+} Shot;
+
+static gboolean
+on_shot (gpointer data)
+{
+  Shot *shot = data;
+  gint width = gtk_widget_get_allocated_width (shot->window), height = gtk_widget_get_allocated_height (shot->window);
+  cairo_surface_t *surface = cairo_image_surface_create (CAIRO_FORMAT_RGB24, width, height);
+  cairo_t *cr = cairo_create (surface);
+
+  gtk_widget_draw (shot->window, cr);
+  cairo_destroy (cr);
+  cairo_surface_write_to_png (surface, shot->file);
+  cairo_surface_destroy (surface);
+  g_application_quit (g_application_get_default ());
+  g_free (shot->file);
+  g_free (shot);
+  return G_SOURCE_REMOVE;
+}
+
+void
+mc_panel_snapshot (GtkWidget *window, const gchar *page, const gchar *file)
+{
+  Shot *shot = g_new0 (Shot, 1);
+  GtkWidget *outer = gtk_bin_get_child (GTK_BIN (window));
+  GtkWidget *box = gtk_stack_get_child_by_name (GTK_STACK (outer), "content");
+  GList *children = gtk_container_get_children (GTK_CONTAINER (box)), *l;
+
+  for (l = children; l != NULL; l = l->next)
+    if (GTK_IS_STACK (l->data) && page != NULL)
+      gtk_stack_set_visible_child_name (GTK_STACK (l->data), page);
+  g_list_free (children);
+  shot->window = window;
+  shot->file = g_strdup (file);
+  /* after the regulator has been asked twice, the half hour included */
+  g_timeout_add (3500, on_shot, shot);
 }

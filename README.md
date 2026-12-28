@@ -9,7 +9,11 @@ Two programs:
   reads the temperatures and gives each fan its speed, with or without the
   panel open;
 - `manzolo-cooling`, the panel: fans and pump (automatic or by hand, the
-  profile), the temperatures with the last half hour, the NVIDIA cards. It
+  profile, a name, "which one is it?", the search for the slowest speed at
+  which a fan turns), the temperatures by kind of thing with the last half
+  hour, the curves to change by dragging their points, the NVIDIA cards,
+  and what the machine has that is not in use yet, with the commands to
+  turn it on. It
   talks to the regulator on a socket; what is changed there is written in
   the configuration file, and is still there after a restart. Anyone can
   look; root and who is in the group `sudo` can change.
@@ -26,6 +30,8 @@ Two programs:
   by hand at a fixed speed.
 - Up at once, down only when the lower speed has lasted `down-delay`
   seconds and is at least `down-deadband` points lower.
+- A curve with `load=cpu` or `load=gpu` looks ahead: a busy processor or
+  card is taken as `load-ahead` degrees hotter, before it is.
 - A **profile** moves every curve: `quiet` (5 degrees later), `balanced`,
   `performance` (10 degrees earlier), `full` (everything at 100%).
 - Safety: a curve that cannot read any of its sensors puts its fans at the

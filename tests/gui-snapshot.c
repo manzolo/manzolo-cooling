@@ -219,7 +219,9 @@ on_step (gpointer data)
       gtk_stack_set_visible_child_name (GTK_STACK (named ("pages")), "temperatures");
       break;
     case 6:
-      CHECK (children (named ("sensors")) == 8);
+      /* a card for the disks, one for the controller, one for the processor;
+       * the probe that is not plugged in is left out */
+      CHECK (children (named ("sensors")) == 3);
       break;
     case 7:   /* the half hour has been asked by now */
       snapshot ("04-temperatures.png");
@@ -248,6 +250,7 @@ on_step (gpointer data)
       gtk_button_clicked (GTK_BUTTON (named ("curve-apply")));
       break;
     case 11:
+      gtk_stack_set_visible_child_name (GTK_STACK (named ("pages")), "more");
       CHECK (in_file ("points=60:30 77:45 78:75 85:100"));
       if (!in_file ("points=60:30 77:45 78:75 85:100"))
         {
@@ -258,13 +261,17 @@ on_step (gpointer data)
           g_free (file);
         }
       CHECK (!gtk_widget_get_sensitive (named ("curve-apply")));
+      break;
+    case 12:  /* the SATA disk nobody reads, and the fan of the board */
+      CHECK (children (named ("more")) == 2);
+      snapshot ("08-other-hardware.png");
       /* the regulator goes away: the window says what to do */
       kill (daemon_pid, SIGTERM);
       break;
-    case 12:
     case 13:
-      break;
     case 14:
+      break;
+    case 15:
       CHECK (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (named ("outer"))), "offline") == 0);
       CHECK (front () == 60);   /* and it left the fans at the safe speed */
       snapshot ("06-offline.png");

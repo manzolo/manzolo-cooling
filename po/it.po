@@ -48,9 +48,6 @@ msgstr "non trovata: è collegata?"
 msgid "%d rpm"
 msgstr "%d giri/min"
 
-msgid "not plugged in"
-msgstr "non collegata"
-
 msgid "Temperature"
 msgstr "Temperatura"
 
@@ -84,11 +81,8 @@ msgstr "il regolatore non risponde"
 msgid "regulator %s"
 msgstr "regolatore %s"
 
-msgid "How eager the automatic fans are. It stays after a restart."
-msgstr "Quanto sono pronte a salire le ventole in automatico. Resta dopo un riavvio."
-
-msgid "Profile"
-msgstr "Profilo"
+msgid "Profile: how eager the automatic fans are. It stays after a restart."
+msgstr "Profilo: quanto sono pronte a salire le ventole in automatico. Resta dopo un riavvio."
 
 msgid "You can look but not change: only root and who is in the group sudo can."
 msgstr "Puoi guardare ma non cambiare: possono farlo solo root e chi è nel gruppo sudo."
@@ -176,3 +170,82 @@ msgstr "Trascina un punto per spostarlo; un doppio clic ne aggiunge uno, il tast
 
 msgid "Curves"
 msgstr "Curve"
+
+msgid "Processor"
+msgstr "Processore"
+
+msgid "Graphics card"
+msgstr "Scheda video"
+
+msgid "Disks"
+msgstr "Dischi"
+
+msgid "Memory"
+msgstr "Memoria"
+
+msgid "Motherboard"
+msgstr "Scheda madre"
+
+msgid "Fan controller"
+msgstr "Controller delle ventole"
+
+msgid "Other"
+msgstr "Altro"
+
+msgid "The disks on the SATA ports (%s) tell their temperature only through a module "
+"of the kernel that is not loaded. It only reads: nothing is written on the disks."
+msgstr "I dischi sulle porte SATA (%s) dicono la loro temperatura solo attraverso un modulo "
+"del kernel che non è caricato. Legge soltanto: sui dischi non viene scritto niente."
+
+msgid "SATA disks without a temperature"
+msgstr "Dischi SATA senza temperatura"
+
+msgid "They appear among the temperatures within half a minute. "
+"To go back: sudo modprobe -r drivetemp; sudo rm /etc/modules-load.d/drivetemp.conf"
+msgstr "Compaiono fra le temperature entro mezzo minuto. "
+"Per tornare indietro: sudo modprobe -r drivetemp; sudo rm /etc/modules-load.d/drivetemp.conf"
+
+msgid "The fan connectors of the motherboard (%s) are not shown by the kernel. "
+"On most desktop boards they belong to a chip that the module nct6775 knows "
+"(it87 on many Gigabyte boards)."
+msgstr "I connettori delle ventole della scheda madre (%s) non sono mostrati dal kernel. "
+"Su quasi tutte le schede da tavolo appartengono a un chip che il modulo nct6775 conosce "
+"(it87 su molte schede Gigabyte)."
+
+msgid "The fans of the motherboard are not visible"
+msgstr "Le ventole della scheda madre non si vedono"
+
+msgid "If the kernel answers that the resource is busy, the BIOS keeps that chip for itself: leave it so. "
+"Loading the module changes nothing by itself: the BIOS keeps driving those fans until you add them "
+"to the configuration. To go back: sudo modprobe -r nct6775"
+msgstr "Se il kernel risponde che la risorsa è occupata, il BIOS tiene quel chip per sé: lascialo così. "
+"Caricare il modulo da solo non cambia niente: il BIOS continua a comandare quelle ventole finché non le aggiungi "
+"alla configurazione. Per tornare indietro: sudo modprobe -r nct6775"
+
+msgid "These can be driven and are not in the configuration:"
+msgstr "Queste si possono comandare e non sono nella configurazione:"
+
+msgid "driven by the BIOS"
+msgstr "comandata dal BIOS"
+
+msgid "Fans the regulator leaves alone"
+msgstr "Ventole che il regolatore non tocca"
+
+msgid "That command writes a section [channel …] for each of them: copy the ones you want into "
+"/etc/manzolo-cooling.conf, then: sudo systemctl reload manzolo-cooling. "
+"A fan the BIOS drives is given back to it when the regulator stops."
+msgstr "Quel comando scrive una sezione [channel …] per ciascuna: copia quelle che vuoi in "
+"/etc/manzolo-cooling.conf, poi: sudo systemctl reload manzolo-cooling. "
+"Una ventola comandata dal BIOS gli viene restituita quando il regolatore si ferma."
+
+msgid "Everything the regulator found on this computer is in use."
+msgstr "Tutto quello che il regolatore ha trovato su questo computer è in uso."
+
+msgid "Other hardware"
+msgstr "Altro hardware"
+
+msgid "not plugged in"
+msgstr "non collegata"
+
+msgid "Module %d"
+msgstr "Banco %d"

@@ -15,6 +15,7 @@ struct _McSensor
 {
   gchar *id;      /* "coretemp/temp1", "nvme@0000:03:00.0/temp1" */
   gchar *label;   /* as the hardware calls it, or NULL */
+  gchar *device;  /* what it is a sensor of, when that has a name (a disk), or NULL */
   gchar *path;    /* the file to read, for the sensors of the kernel */
   /* for the sensors of a module that has no file to read */
   gboolean (*read) (const McSensor *sensor, gdouble *celsius);

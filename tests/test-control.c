@@ -97,6 +97,13 @@ main (int argc, char **argv)
   g_assert_false (g_key_file_get_boolean (status, "fan corsaircpro/pwm2", "firmware", NULL));
   g_assert_true (g_key_file_get_boolean (status, "fan nct6798/pwm3", "firmware", NULL));
   g_assert_false (g_key_file_has_group (status, "fan corsaircpro/pwm1"));
+  /* a disk says which one it is, without the spaces of its label */
+  g_assert_cmpstr (g_key_file_get_string (status, "sensor nvme@nvme0/temp1", "device", NULL), ==, "Fake Disk 1TB");
+  g_assert_false (g_key_file_has_key (status, "sensor coretemp/temp1", "device", NULL));
+  /* what the regulator cannot see yet: the disk on a SATA port (not the
+   * one on USB); the chip of the board is there, so nothing about it */
+  g_assert_cmpstr (g_key_file_get_string (status, "hint drivetemp", "disks", NULL), ==, "sda");
+  g_assert_false (g_key_file_has_group (status, "hint board"));
   g_key_file_free (status);
 
   /* who may only look is told so in the answer */
@@ -149,6 +156,31 @@ main (int argc, char **argv)
   g_assert_cmpint (mc_engine_config (engine)->profile, ==, MC_PROFILE_FULL);
   g_assert_cmpstr (((McChannel *) mc_engine_config (engine)->channels->pdata[0])->name, ==, "Davanti in alto");
   g_assert_cmpint (((McChannel *) mc_engine_config (engine)->channels->pdata[1])->manual_duty, ==, 0);
+
+  /* the same machine with the two things turned around: drivetemp loaded,
+   * the chip of the board not shown */
+  fake_chip (root, "hwmon8", "drivetemp", "0:0:0:0");
+  fake_set (root, "hwmon8", "temp1_input", "33000");
+  {
+    gchar *board = g_build_filename (root, "hwmon7", NULL), *aside = g_build_filename (root, "aside7", NULL);
+
+    g_assert_cmpint (g_rename (board, aside), ==, 0);
+    mc_engine_tick (engine, 2000);
+    answer = mc_command (engine, path, "status", FALSE, 2000);
+    g_assert_null (strstr (answer, "[hint drivetemp]"));
+    g_assert_nonnull (strstr (answer, "[hint board]\nvendor=Fake Boards Inc."));
+    g_assert_nonnull (strstr (answer, "[sensor drivetemp/temp1]"));
+    g_free (answer);
+    g_assert_cmpint (g_rename (aside, board), ==, 0);
+    g_free (board);
+    g_free (aside);
+  }
+  {
+    gchar *argv[] = { "rm", "-rf", "--", g_build_filename (root, "hwmon8", NULL), NULL };
+
+    g_spawn_sync (NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL, NULL, NULL);
+    g_free (argv[3]);
+  }
 
   /* --- what is refused, the file left as it was. Each is the wrong twin
    *     of a line that was taken above. --- */
