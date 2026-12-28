@@ -528,6 +528,16 @@ on_identify (GtkMenuItem *item, gpointer data)
 }
 
 static void
+on_move (GtkMenuItem *item, gpointer data)
+{
+  Row *row = data;
+  gchar *line = g_strdup_printf ("move %s %s", row->id, (const gchar *) g_object_get_data (G_OBJECT (item), "where"));
+
+  tell (row->panel, line);
+  g_free (line);
+}
+
+static void
 on_calibrate (GtkMenuItem *item, gpointer data)
 {
   Row *row = data;
@@ -601,6 +611,15 @@ row_menu (Row *row)
   row->calibrate = gtk_menu_item_new_with_mnemonic (_("_Look for its slowest speed…"));
   g_signal_connect (row->calibrate, "activate", G_CALLBACK (on_calibrate), row);
   gtk_menu_shell_append (GTK_MENU_SHELL (menu), row->calibrate);
+  gtk_menu_shell_append (GTK_MENU_SHELL (menu), gtk_separator_menu_item_new ());
+  item = gtk_menu_item_new_with_mnemonic (_("Move _up in this list"));
+  g_object_set_data (G_OBJECT (item), "where", "up");
+  g_signal_connect (item, "activate", G_CALLBACK (on_move), row);
+  gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
+  item = gtk_menu_item_new_with_mnemonic (_("Move _down in this list"));
+  g_object_set_data (G_OBJECT (item), "where", "down");
+  g_signal_connect (item, "activate", G_CALLBACK (on_move), row);
+  gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
   gtk_menu_shell_append (GTK_MENU_SHELL (menu), gtk_separator_menu_item_new ());
   row->pump_item = gtk_check_menu_item_new_with_mnemonic (_("It is a _pump: never stopped, never below 30%"));
   g_signal_connect (row->pump_item, "toggled", G_CALLBACK (on_pump), row);

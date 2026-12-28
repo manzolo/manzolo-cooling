@@ -324,6 +324,114 @@ light_leds_command (McEngine *engine, const gchar *path, const gchar *id, const 
   return answer;
 }
 
+/* "move ID up|down": the place of a channel among the others, which is the
+ * order of the sections in the file. The text of the two sections changes
+ * place, with the comments written right above each; nothing else moves. */
+static gchar *
+move_command (McEngine *engine, const gchar *path, const gchar *id, gboolean up, gint64 now)
+{
+  gchar *text = NULL, *header = g_strdup_printf ("[channel %s]", id), *answer = NULL;
+  GPtrArray *blocks = g_ptr_array_new_with_free_func (g_free);   /* of the text of each part */
+  GArray *channels = g_array_new (FALSE, FALSE, sizeof (guint)); /* which parts are channels */
+  GError *error = NULL;
+  gchar **lines;
+  GString *block = g_string_new (NULL), *held = g_string_new (NULL);
+  guint i, mine = G_MAXUINT, other;
+  McConfig *config;
+
+  if (!g_file_get_contents (path, &text, NULL, &error))
+    {
+      answer = g_strdup_printf ("error %s", error->message);
+      g_clear_error (&error);
+      goto out;
+    }
+  lines = g_strsplit (text, "\n", -1);
+  for (i = 0; lines[i] != NULL; i++)
+    {
+      gchar *clean = g_strstrip (g_strdup (lines[i]));
+
+      if (lines[i + 1] == NULL && *lines[i] == '\0')
+        {
+          g_free (clean);
+          break;     /* the end of the last line */
+        }
+      if (*clean == '[')
+        {
+          /* what came before is a part; the comments right above go with this section */
+          g_ptr_array_add (blocks, g_string_free (block, FALSE));
+          block = held;
+          held = g_string_new (NULL);
+          if (g_str_has_prefix (clean, "[channel "))
+            {
+              guint index = blocks->len;
+
+              if (strcmp (clean, header) == 0)
+                mine = channels->len;
+              g_array_append_val (channels, index);
+            }
+        }
+      else if (*clean == '#')
+        {
+          g_string_append_printf (held, "%s\n", lines[i]);
+          g_free (clean);
+          continue;
+        }
+      else if (held->len > 0)
+        {
+          g_string_append (block, held->str);
+          g_string_truncate (held, 0);
+        }
+      g_string_append_printf (block, "%s\n", lines[i]);
+      g_free (clean);
+    }
+  g_string_append (block, held->str);
+  g_ptr_array_add (blocks, g_string_free (block, FALSE));
+  block = NULL;
+  g_strfreev (lines);
+
+  if (mine == G_MAXUINT)
+    answer = g_strdup ("error no such channel");
+  else if ((up && mine == 0) || (!up && mine + 1 == channels->len))
+    answer = g_strdup ("ok");     /* already there */
+  else
+    {
+      GString *whole = g_string_new (NULL);
+      gpointer kept;
+
+      other = up ? mine - 1 : mine + 1;
+      kept = blocks->pdata[g_array_index (channels, guint, mine)];
+      blocks->pdata[g_array_index (channels, guint, mine)] = blocks->pdata[g_array_index (channels, guint, other)];
+      blocks->pdata[g_array_index (channels, guint, other)] = kept;
+      for (i = 0; i < blocks->len; i++)
+        g_string_append (whole, blocks->pdata[i]);
+      /* the same file with two sections exchanged: read before it is written */
+      if ((config = mc_config_parse (whole->str, &error)) == NULL
+          || !g_file_set_contents (path, whole->str, -1, &error))
+        {
+          answer = g_strdup_printf ("error %s", error->message);
+          g_clear_error (&error);
+          if (config != NULL)
+            mc_config_free (config);
+        }
+      else
+        {
+          mc_engine_set_config (engine, config);
+          mc_engine_tick (engine, now);
+          answer = g_strdup ("ok");
+        }
+      g_string_free (whole, TRUE);
+    }
+out:
+  if (block != NULL)
+    g_string_free (block, TRUE);
+  g_string_free (held, TRUE);
+  g_array_free (channels, TRUE);
+  g_ptr_array_free (blocks, TRUE);
+  g_free (header);
+  g_free (text);
+  return answer;
+}
+
 static gchar *
 status_text (McEngine *engine, gboolean may_write)
 {
@@ -578,7 +686,8 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
                           && strcmp (words[0], "adopt") != 0 && strcmp (words[0], "drop") != 0
                           && strcmp (words[0], "light") != 0 && strcmp (words[0], "light-name") != 0
                           && strcmp (words[0], "light-icon") != 0 && strcmp (words[0], "light-leds") != 0
-                          && strcmp (words[0], "memory-lights") != 0 && strcmp (words[0], "lights") != 0))
+                          && strcmp (words[0], "memory-lights") != 0 && strcmp (words[0], "lights") != 0
+                          && strcmp (words[0], "move") != 0))
     answer = g_strdup ("error not a command");
   else if (!may_write)
     answer = g_strdup ("error you may look, not change: only root and who is in the group sudo can");
@@ -627,6 +736,13 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
     answer = light_name_command (engine, config_path, "name", words[1], g_strstrip (words[2]), now);
   else if (count == 3 && strcmp (words[0], "light-icon") == 0)
     answer = light_name_command (engine, config_path, "icon", words[1], g_strstrip (words[2]), now);
+  else if (strcmp (words[0], "move") == 0)
+    {
+      if (count != 3 || (strcmp (g_strstrip (words[2]), "up") != 0 && strcmp (words[2], "down") != 0))
+        answer = g_strdup ("error move: a channel, then up or down");
+      else
+        answer = move_command (engine, config_path, words[1], strcmp (words[2], "up") == 0, now);
+    }
   else if (count == 2 && strcmp (words[0], "lights") == 0
            && (strcmp (words[1], "on") == 0 || strcmp (words[1], "off") == 0))
     {

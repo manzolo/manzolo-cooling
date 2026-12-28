@@ -155,6 +155,28 @@ main (int argc, char **argv)
   g_assert_cmpint (written ("pwm1"), ==, 33);
   ok ("profile full", 1838);
   g_assert_cmpint (written ("pwm1"), ==, 100);
+  /* --- its place in the list: the sections change place in the file, comments and the rest stay --- */
+  {
+    gchar *before = NULL, *after = NULL;
+
+    g_assert_true (g_file_get_contents (path, &before, NULL, NULL));
+    g_assert_true (strstr (before, "[channel corsaircpro/pwm1]") < strstr (before, "[channel corsaircpro/pwm6]"));
+    ok ("move corsaircpro/pwm6 up", 1839);
+    g_assert_true (g_file_get_contents (path, &after, NULL, NULL));
+    g_assert_true (strstr (after, "[channel corsaircpro/pwm6]") < strstr (after, "[channel corsaircpro/pwm1]"));
+    g_assert_cmpuint (strlen (after), ==, strlen (before));
+    g_assert_nonnull (strstr (after, "# the front one"));
+    g_assert_cmpstr (((McChannel *) mc_engine_config (engine)->channels->pdata[0])->id, ==, "corsaircpro/pwm6");
+    g_free (after);
+    ok ("move corsaircpro/pwm6 up", 1839);                 /* already the first: nothing to do */
+    ok ("move corsaircpro/pwm6 down", 1839);
+    g_assert_true (g_file_get_contents (path, &after, NULL, NULL));
+    g_assert_cmpstr (after, ==, before);                   /* there and back: the file as it was */
+    g_free (after);
+    g_free (before);
+    refused ("move corsaircpro/pwm9 up", TRUE);
+    refused ("move corsaircpro/pwm1 sideways", TRUE);
+  }
   ok ("name corsaircpro/pwm1 Davanti in alto", 1840);
   answer = ask ("status", 1840);
   g_assert_nonnull (strstr (answer, "name=Davanti in alto"));

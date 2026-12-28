@@ -473,3 +473,9 @@ msgstr "_Riaccendi le luci"
 
 msgid "All off. What you choose here is kept, and shown when you turn them on again."
 msgstr "Tutte spente. Quello che scegli qui viene tenuto, e mostrato quando le riaccendi."
+
+msgid "Move _up in this list"
+msgstr "Sposta _su in questo elenco"
+
+msgid "Move _down in this list"
+msgstr "Sposta _giù in questo elenco"
