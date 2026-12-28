@@ -121,6 +121,8 @@ mc_sensor_read (const McSensor *sensor, gdouble *celsius)
 {
   glong milli;
 
+  if (sensor->read != NULL)
+    return sensor->read (sensor, celsius);
   if (!read_long (sensor->path, &milli))
     return FALSE;
   /* outside of this it is a probe that is not there, not a temperature */
@@ -388,10 +390,15 @@ McInventory *
 mc_inventory_scan (const gchar *hwmon_root)
 {
   McInventory *inventory = g_new0 (McInventory, 1);
+  const gchar *nvml = g_getenv ("MANZOLO_COOLING_NVML");
 
   inventory->sensors = g_ptr_array_new_with_free_func (sensor_free);
   inventory->fans = g_ptr_array_new_with_free_func (fan_free);
   scan_hwmon (inventory, hwmon_root != NULL ? hwmon_root : "/sys/class/hwmon");
+  if (nvml == NULL && hwmon_root == NULL)
+    nvml = "libnvidia-ml.so.1";
+  if (nvml != NULL && *nvml != '\0')
+    mc_nvidia_scan (inventory, nvml);
   return inventory;
 }
 

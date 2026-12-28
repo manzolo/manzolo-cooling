@@ -122,7 +122,11 @@ curve_duty (McEngine *engine, const McCurve *curve, gdouble *hottest, gboolean *
           continue;
         }
       if (!mc_sensor_read (sensor, &celsius))
-        continue;
+        {
+          /* it may be back under another name, or need to be asked anew */
+          engine->stale = TRUE;
+          continue;
+        }
       if (!seen || celsius > *hottest)
         *hottest = celsius;
       seen = TRUE;

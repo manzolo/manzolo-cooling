@@ -11,6 +11,7 @@ project('manzolo-cooling', 'c',
 
 glib = dependency('glib-2.0', version: '>= 2.68')
 libm = meson.get_compiler('c').find_library('m', required: false)
+libdl = meson.get_compiler('c').find_library('dl', required: false)
 
 add_project_arguments(
   '-DAPP_VERSION="@0@"'.format(meson.project_version()),
@@ -25,13 +26,14 @@ core = static_library('cooling-core',
   'src/config.c',
   'src/engine.c',
   'src/inventory.c',
-  dependencies: [glib, libm],
+  'src/nvidia.c',
+  dependencies: [glib, libm, libdl],
   include_directories: include_directories('src'),
 )
 core_dep = declare_dependency(
   link_with: core,
   include_directories: include_directories('src'),
-  dependencies: [glib, libm],
+  dependencies: [glib, libm, libdl],
 )
 
 executable('manzolo-coolingd', 'src/coolingd.c',
@@ -48,10 +50,16 @@ configure_file(
   install_dir: get_option('prefix') / 'lib' / 'systemd' / 'system',
 )
 
-foreach name : ['inventory', 'config', 'engine']
+# A library that answers as the one of the NVIDIA driver does, with what a
+# file says: the module is tested on machines that have no such card.
+fake_nvml = shared_module('fake-nvml', 'tests/fake-nvml.c', name_prefix: '')
+
+foreach name : ['inventory', 'config', 'engine', 'nvidia']
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
       dependencies: core_dep,
     ),
+    env: ['FAKE_NVML=' + fake_nvml.full_path()],
+    depends: fake_nvml,
   )
 endforeach

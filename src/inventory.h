@@ -16,6 +16,9 @@ struct _McSensor
   gchar *id;      /* "coretemp/temp1", "nvme@0000:03:00.0/temp1" */
   gchar *label;   /* as the hardware calls it, or NULL */
   gchar *path;    /* the file to read, for the sensors of the kernel */
+  /* for the sensors of a module that has no file to read */
+  gboolean (*read) (const McSensor *sensor, gdouble *celsius);
+  gpointer data;
 };
 
 struct _McFan
@@ -34,12 +37,18 @@ typedef struct
 } McInventory;
 
 /* Looks at what is there now. `hwmon_root` is /sys/class/hwmon, or a folder
- * made like it. Never NULL: a machine with nothing gives two empty lists. */
+ * made like it. Never NULL: a machine with nothing gives two empty lists.
+ * The NVIDIA cards are asked to the library named by MANZOLO_COOLING_NVML,
+ * or to the one of the driver when the machine is the real one (no root
+ * given); an empty name is no library. */
 McInventory *mc_inventory_scan (const gchar *hwmon_root);
 void         mc_inventory_free (McInventory *inventory);
 
 McSensor *mc_inventory_sensor (McInventory *inventory, const gchar *id);
 McFan    *mc_inventory_fan    (McInventory *inventory, const gchar *id);
+
+/* The module of the NVIDIA cards: adds one sensor for each. */
+void mc_nvidia_scan (McInventory *inventory, const gchar *library);
 
 /* FALSE when it cannot be read, or when what it says is not a temperature
  * (a probe that is not plugged in says -40). */
