@@ -126,8 +126,9 @@ mc_sensor_read (const McSensor *sensor, gdouble *celsius)
     return sensor->read (sensor, celsius);
   if (!read_long (sensor->path, &milli))
     return FALSE;
-  /* outside of this it is a probe that is not there, not a temperature */
-  if (milli <= -40000 || milli >= 150000)
+  /* outside of this it is a probe that is not there, not a temperature;
+   * and so is a reading of exactly nothing, in a machine that is on */
+  if (milli <= -40000 || milli >= 150000 || milli == 0)
     return FALSE;
   *celsius = milli / 1000.0;
   return TRUE;
@@ -306,10 +307,20 @@ scan_chip (McInventory *inventory, const Chip *chip)
   for (i = 0; i < numbers->len; i++)
     {
       gint n = GPOINTER_TO_INT (numbers->pdata[i]);
-      McSensor *sensor = g_new0 (McSensor, 1);
+      McSensor *sensor;
+      gchar *label = chip_label (chip, "temp", n);
 
+      /* the spare inputs of the chip that drives the fans of a board: with
+       * no probe on them they say any number (96 degrees, on the first
+       * board this was tried on), and the kernel cannot tell */
+      if (g_str_has_prefix (chip->name, "nct") && label != NULL && g_str_has_prefix (label, "AUXTIN"))
+        {
+          g_free (label);
+          continue;
+        }
+      sensor = g_new0 (McSensor, 1);
       sensor->id = g_strdup_printf ("%s/temp%d", chip->id, n);
-      sensor->label = chip_label (chip, "temp", n);
+      sensor->label = label;
       sensor->device = g_strdup (model);
       sensor->path = chip_file (chip, "temp", n, "_input");
       g_ptr_array_add (inventory->sensors, sensor);

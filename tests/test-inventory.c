@@ -16,7 +16,7 @@ main (int argc, char **argv)
   gchar *path;
 
   /* 2 processor, 1 controller, 1 + 3 disks, 1 board */
-  g_assert_cmpuint (inventory->sensors->len, ==, 8);
+  g_assert_cmpuint (inventory->sensors->len, ==, 10);
   g_assert_cmpuint (inventory->fans->len, ==, 4);
 
   /* one chip of a kind is called by its name, two by name and place */
@@ -38,6 +38,17 @@ main (int argc, char **argv)
   /* a probe that is not plugged in says -40: that is not a temperature.
    * The counterproof is the processor above, read with the same call. */
   sensor = mc_inventory_sensor (inventory, "asusec/temp4");
+  g_assert_nonnull (sensor);
+  g_assert_false (mc_sensor_read (sensor, &celsius));
+
+  /* the chip of the board: its true temperature is read, a spare input with
+   * no probe (96 degrees of nothing) is not there, a reading of exactly zero is none */
+  sensor = mc_inventory_sensor (inventory, "nct6798/temp1");
+  g_assert_nonnull (sensor);
+  g_assert_true (mc_sensor_read (sensor, &celsius));
+  g_assert_cmpfloat (celsius, ==, 28.0);
+  g_assert_null (mc_inventory_sensor (inventory, "nct6798/temp7"));
+  sensor = mc_inventory_sensor (inventory, "nct6798/temp11");
   g_assert_nonnull (sensor);
   g_assert_false (mc_sensor_read (sensor, &celsius));
 

@@ -186,6 +186,13 @@ fake_machine (void)
   fake_set (root, "hwmon7", "pwm3", "70");
   fake_set (root, "hwmon7", "pwm3_enable", "5");
   fake_set (root, "hwmon7", "fan3_input", "650");
+  /* its temperatures: one that is true, a spare input with nothing on it, one that says nothing */
+  fake_set (root, "hwmon7", "temp1_input", "28000");
+  fake_set (root, "hwmon7", "temp1_label", "SYSTIN");
+  fake_set (root, "hwmon7", "temp7_input", "96000");
+  fake_set (root, "hwmon7", "temp7_label", "AUXTIN4");
+  fake_set (root, "hwmon7", "temp11_input", "0");
+  fake_set (root, "hwmon7", "temp11_label", "PCH_CHIP_TEMP");
   return root;
 }
 
