@@ -594,6 +594,8 @@ on_drop (GtkMenuItem *item, gpointer data)
   g_free (question);
 }
 
+static void no_wheel (GtkWidget *widget);
+
 static GtkWidget *
 row_menu (Row *row)
 {
@@ -718,6 +720,7 @@ row_new (Panel *panel, const gchar *id)
   gtk_grid_attach (GTK_GRID (grid), row->toggle, 5, 0, 1, 1);
 
   row->scale = gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, 0, 100, 1);
+  no_wheel (row->scale);
   gtk_scale_set_value_pos (GTK_SCALE (row->scale), GTK_POS_RIGHT);
   gtk_widget_set_size_request (row->scale, 190, -1);
   g_signal_connect (row->scale, "value-changed", G_CALLBACK (on_scale), row);
@@ -1385,6 +1388,22 @@ on_leds (GtkSpinButton *spin, gpointer data)
   light->counted = g_timeout_add (700, on_leds_soon, light);
 }
 
+/* The wheel moves the page, not the thing the pointer happens to be over:
+ * a slider, a list or a number changed in passing is a light changed by
+ * mistake. The widget does not take the turn, and it goes on to the page. */
+static gboolean
+on_wheel (GtkWidget *widget, GdkEvent *event, gpointer data)
+{
+  g_signal_stop_emission_by_name (widget, "scroll-event");
+  return FALSE;
+}
+
+static void
+no_wheel (GtkWidget *widget)
+{
+  g_signal_connect (widget, "scroll-event", G_CALLBACK (on_wheel), NULL);
+}
+
 static void
 on_lights_all (GtkButton *button, gpointer data)
 {
@@ -1435,8 +1454,9 @@ fill_lights (Panel *panel, GKeyFile *status)
       for (i = 0; groups[i] != NULL; i++)
         {
           Light *light = g_new0 (Light, 1);
-          GtkWidget *card = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14), *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
-          GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10), *title = gtk_label_new (NULL);
+          /* one line for each light: the page is a list, not a pile of cards */
+          GtkWidget *card = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8), *title = gtk_label_new (NULL);
+          GtkWidget *row = card, *dimmer = card;
           gchar *icon = g_key_file_get_string (status, groups[i], "icon", NULL);
           gchar *what = g_key_file_get_string (status, groups[i], "kind", NULL);
           gboolean memory = g_strcmp0 (what, "memory") == 0;
@@ -1451,10 +1471,9 @@ fill_lights (Panel *panel, GKeyFile *status)
           gchar *given = g_key_file_get_string (status, groups[i], "name", NULL);
           gchar *module = memory ? g_strdup_printf (_("Memory %s"), strrchr (groups[i], '/') != NULL ? strrchr (groups[i], '/') + 1 : "") : NULL;
           const gchar *shown = given != NULL ? given : memory ? module : label != NULL ? label : groups[i] + strlen ("light ");
-          gchar *markup = g_markup_printf_escaped ("<span size=\"large\" weight=\"bold\">%s</span>", shown);
-          GtkWidget *heading = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+          gchar *markup = g_markup_printf_escaped ("<b>%s</b>", shown);
+          GtkWidget *heading = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 2);
           GtkWidget *rename = gtk_button_new_from_icon_name ("document-edit-symbolic", GTK_ICON_SIZE_BUTTON);
-          GtkWidget *dimmer = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
           gchar *where = g_strdup_printf ("%s\n%s", label != NULL ? label : "", groups[i] + strlen ("light "));
           gchar *rename_name = g_strconcat ("light-rename-", groups[i] + strlen ("light "), NULL);
           gchar *name = g_strconcat ("light-", groups[i] + strlen ("light "), NULL);
@@ -1468,7 +1487,7 @@ fill_lights (Panel *panel, GKeyFile *status)
           for (j = 0; icon != NULL && j < G_N_ELEMENTS (icon_ids); j++)
             if (strcmp (icon, icon_ids[j]) == 0)
               kind = icon_kinds[j];
-          picture = picture_of (kind, 40);
+          picture = picture_of (kind, 28);
           gtk_container_add (GTK_CONTAINER (chooser), picture);
           gtk_button_set_relief (GTK_BUTTON (chooser), GTK_RELIEF_NONE);
           gtk_widget_set_name (chooser, chooser_name);
@@ -1490,23 +1509,23 @@ fill_lights (Panel *panel, GKeyFile *status)
           gtk_container_add (GTK_CONTAINER (popover), icons);
           gtk_widget_show_all (icons);
           gtk_menu_button_set_popover (GTK_MENU_BUTTON (chooser), popover);
-          gtk_widget_set_valign (chooser, GTK_ALIGN_START);
+          gtk_widget_set_valign (chooser, GTK_ALIGN_CENTER);
           gtk_box_pack_start (GTK_BOX (card), chooser, FALSE, FALSE, 0);
           g_free (chooser_name);
           g_free (icon);
           gtk_label_set_markup (GTK_LABEL (title), markup);
           gtk_label_set_xalign (GTK_LABEL (title), 0);
-          gtk_widget_set_tooltip_text (title, where);
-          gtk_box_pack_start (GTK_BOX (heading), title, FALSE, FALSE, 0);
+          gtk_label_set_ellipsize (GTK_LABEL (title), PANGO_ELLIPSIZE_END);
+          gtk_widget_set_tooltip_text (title, where);     /* the device and the channel: said when asked */
+          gtk_widget_set_size_request (heading, 230, -1);
+          gtk_box_pack_start (GTK_BOX (heading), title, TRUE, TRUE, 0);
           gtk_widget_set_name (rename, rename_name);
           gtk_button_set_relief (GTK_BUTTON (rename), GTK_RELIEF_NONE);
           gtk_widget_set_tooltip_text (rename, _("Rename"));
           gtk_widget_set_sensitive (rename, panel->may_write && !panel->only_looking);
           g_signal_connect (rename, "clicked", G_CALLBACK (on_light_rename), light);
           gtk_box_pack_start (GTK_BOX (heading), rename, FALSE, FALSE, 0);
-          if ((given != NULL || memory) && label != NULL)
-            gtk_box_pack_start (GTK_BOX (heading), dim_label (label), FALSE, FALSE, 6);
-          gtk_box_pack_start (GTK_BOX (box), heading, FALSE, FALSE, 0);
+          gtk_box_pack_start (GTK_BOX (card), heading, FALSE, FALSE, 0);
 
           light->mode = gtk_combo_box_text_new ();
           gtk_widget_set_name (light->mode, name);
@@ -1530,7 +1549,10 @@ fill_lights (Panel *panel, GKeyFile *status)
           light->brightness = gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, 0, 100, 5);
           gtk_scale_set_value_pos (GTK_SCALE (light->brightness), GTK_POS_RIGHT);
           g_signal_connect (light->brightness, "format-value", G_CALLBACK (on_brightness_shown), NULL);
-          gtk_widget_set_size_request (light->brightness, 260, -1);
+          gtk_widget_set_size_request (light->brightness, 170, -1);
+          no_wheel (light->brightness);
+          no_wheel (light->mode);
+          no_wheel (light->speed);
           gtk_widget_set_tooltip_text (light->brightness, _("Brightness"));
           gtk_range_set_value (GTK_RANGE (light->brightness), mode != NULL
                                ? g_key_file_get_integer (status, groups[i], "brightness", NULL) : 100);
@@ -1545,7 +1567,13 @@ fill_lights (Panel *panel, GKeyFile *status)
           gtk_box_pack_start (GTK_BOX (row), light->second, FALSE, FALSE, 0);
           gtk_box_pack_start (GTK_BOX (row), light->speed, FALSE, FALSE, 0);
           g_free (what);
-          gtk_box_pack_start (GTK_BOX (dimmer), dim_label (_("Brightness")), FALSE, FALSE, 0);
+          {
+            GtkWidget *sun = gtk_image_new_from_icon_name ("display-brightness-symbolic", GTK_ICON_SIZE_MENU);
+
+            gtk_widget_set_tooltip_text (sun, _("Brightness"));
+            gtk_widget_set_margin_start (sun, 6);
+            gtk_box_pack_start (GTK_BOX (dimmer), sun, FALSE, FALSE, 0);
+          }
           gtk_box_pack_start (GTK_BOX (dimmer), light->brightness, FALSE, FALSE, 0);
           {
             GtkWidget *count = dim_label (_("LEDs"));
@@ -1557,20 +1585,17 @@ fill_lights (Panel *panel, GKeyFile *status)
             gtk_spin_button_set_value (GTK_SPIN_BUTTON (light->leds),
                                        g_key_file_has_key (status, groups[i], "leds", NULL)
                                        ? g_key_file_get_integer (status, groups[i], "leds", NULL) : 40);
-            gtk_widget_set_tooltip_text (light->leds, _("How many LEDs this channel has. If part of a strip does not follow the others, the number here is probably too high."));
+            gtk_widget_set_tooltip_text (light->leds, _("How many LEDs this channel has. Count them: with too many a part of the strip does not follow the others, with too few its end stays as it was."));
             gtk_widget_set_sensitive (light->leds, panel->may_write);
-            gtk_widget_set_margin_start (count, 18);
+            gtk_entry_set_width_chars (GTK_ENTRY (light->leds), 3);
+            gtk_widget_set_tooltip_text (count, gtk_widget_get_tooltip_text (light->leds));
+            no_wheel (light->leds);
+            gtk_widget_set_margin_start (count, 6);
             g_signal_connect (light->leds, "value-changed", G_CALLBACK (on_leds), light);
             if (!memory)
               {
-                GtkWidget *warning = dim_label (_("Count them: too many and a part does not follow, too few and the end stays as it was."));
-
-                gtk_label_set_line_wrap (GTK_LABEL (warning), TRUE);
-                gtk_label_set_max_width_chars (GTK_LABEL (warning), 46);
-                gtk_label_set_xalign (GTK_LABEL (warning), 0);
                 gtk_box_pack_start (GTK_BOX (dimmer), count, FALSE, FALSE, 0);
                 gtk_box_pack_start (GTK_BOX (dimmer), light->leds, FALSE, FALSE, 0);
-                gtk_box_pack_start (GTK_BOX (dimmer), warning, FALSE, FALSE, 4);
               }
             else
               {
@@ -1580,13 +1605,10 @@ fill_lights (Panel *panel, GKeyFile *status)
                 g_object_set_data_full (G_OBJECT (card), "leds", light->leds, g_object_unref);
               }
           }
-          gtk_box_pack_start (GTK_BOX (box), row, FALSE, FALSE, 0);
-          gtk_box_pack_start (GTK_BOX (box), dimmer, FALSE, FALSE, 0);
           g_free (rename_name);
           g_free (module);
           g_free (where);
           g_free (given);
-          gtk_box_pack_start (GTK_BOX (card), box, TRUE, TRUE, 0);
           gtk_box_pack_start (GTK_BOX (panel->lights), card, FALSE, FALSE, 0);
           g_free (name);
           g_free (markup);
@@ -2749,7 +2771,7 @@ mc_panel_new (GtkApplication *app)
     gtk_box_pack_start (GTK_BOX (bar), panel->lights_dark, FALSE, FALSE, 0);
     gtk_box_pack_start (GTK_BOX (page), bar, FALSE, FALSE, 0);
   }
-  panel->lights = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
+  panel->lights = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
   gtk_widget_set_name (panel->lights, "lights");
   g_object_set (panel->lights, "margin", 12, NULL);
   gtk_box_pack_start (GTK_BOX (page), scrolled (panel->lights), TRUE, TRUE, 0);

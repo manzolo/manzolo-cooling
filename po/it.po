@@ -426,8 +426,8 @@ msgstr "Scegli il disegno"
 msgid "LEDs"
 msgstr "LED"
 
-msgid "How many LEDs this channel has. If part of a strip does not follow the others, the number here is probably too high."
-msgstr "Quanti LED ha questo canale. Se un pezzo di striscia non segue gli altri, probabilmente il numero qui è troppo alto."
+msgid "How many LEDs this channel has. Count them: with too many a part of the strip does not follow the others, with too few its end stays as it was."
+msgstr "Quanti LED ha questo canale. Contali: se sono troppi un pezzo di striscia non segue gli altri, se sono pochi la fine resta com'era."
 
 msgid "Lights of the memory"
 msgstr "Luci della memoria"
@@ -458,9 +458,6 @@ msgstr "_Non cercare più le luci della memoria"
 
 msgid "What the memory shows now stays as it is."
 msgstr "Quello che la memoria mostra adesso resta com'è."
-
-msgid "Count them: too many and a part does not follow, too few and the end stays as it was."
-msgstr "Contali: se sono troppi un pezzo non segue, se sono pochi la fine resta com'era."
 
 msgid "Memory %s"
 msgstr "Memoria %s"
