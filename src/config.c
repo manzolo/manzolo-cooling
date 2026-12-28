@@ -138,6 +138,7 @@ curve_free (gpointer data)
   McCurve *curve = data;
 
   g_free (curve->name);
+  g_free (curve->load);
   g_strfreev (curve->sensors);
   if (curve->points != NULL)
     g_array_free (curve->points, TRUE);
@@ -246,8 +247,8 @@ known_keys (GKeyFile *file, const gchar *group, const gchar *const *known, GErro
 McConfig *
 mc_config_parse (const gchar *text, GError **error)
 {
-  static const gchar *const daemon_keys[] = { "profile", "interval", "failsafe", "down-deadband", "down-delay", NULL };
-  static const gchar *const curve_keys[] = { "sensors", "points", "critical", NULL };
+  static const gchar *const daemon_keys[] = { "profile", "interval", "failsafe", "down-deadband", "down-delay", "load-ahead", NULL };
+  static const gchar *const curve_keys[] = { "sensors", "points", "critical", "load", NULL };
   static const gchar *const channel_keys[] = { "name", "mode", "manual", "curves", "min", "pump", NULL };
   McConfig *config = g_new0 (McConfig, 1);
   GKeyFile *file = g_key_file_new ();
@@ -259,6 +260,7 @@ mc_config_parse (const gchar *text, GError **error)
   config->failsafe = 60;
   config->down_deadband = 5;
   config->down_delay = 30;
+  config->load_ahead = 8;
   config->curves = g_ptr_array_new_with_free_func (curve_free);
   config->channels = g_ptr_array_new_with_free_func (channel_free);
 
@@ -307,7 +309,8 @@ mc_config_parse (const gchar *text, GError **error)
               || !get_number (file, group, "interval", 5, 1, 60, &config->interval, error)
               || !get_number (file, group, "failsafe", 60, 30, 100, &config->failsafe, error)
               || !get_number (file, group, "down-deadband", 5, 0, 50, &config->down_deadband, error)
-              || !get_number (file, group, "down-delay", 30, 0, 600, &config->down_delay, error))
+              || !get_number (file, group, "down-delay", 30, 0, 600, &config->down_delay, error)
+              || !get_number (file, group, "load-ahead", 8, 0, 30, &config->load_ahead, error))
             goto wrong;
         }
       else if (g_str_has_prefix (group, "curve "))
@@ -335,6 +338,14 @@ mc_config_parse (const gchar *text, GError **error)
             }
           if (!get_number (file, group, "critical", 0, 0, 130, &curve->critical, error))
             goto wrong;
+          curve->load = g_key_file_get_string (file, group, "load", NULL);
+          if (curve->load != NULL && *g_strstrip (curve->load) == '\0')
+            g_clear_pointer (&curve->load, g_free);
+          if (curve->load != NULL && strcmp (curve->load, "cpu") != 0 && strcmp (curve->load, "gpu") != 0)
+            {
+              g_set_error (error, MC_CONFIG_ERROR, 11, "[%s] load: cpu or gpu, not \"%s\"", group, curve->load);
+              goto wrong;
+            }
         }
       else if (g_str_has_prefix (group, "channel "))
         {
@@ -460,7 +471,7 @@ mc_config_default_text (McInventory *inventory)
 
   if (sensor == NULL)
     return g_string_free (text, FALSE);
-  g_string_append_printf (text, "\n[curve cpu]\nsensors=%s\npoints=50:20 65:45 78:75 85:100\ncritical=90\n", sensor);
+  g_string_append_printf (text, "\n[curve cpu]\nsensors=%s\npoints=50:20 65:45 78:75 85:100\ncritical=90\nload=cpu\n", sensor);
   for (i = 0; i < inventory->fans->len; i++)
     {
       McFan *fan = inventory->fans->pdata[i];

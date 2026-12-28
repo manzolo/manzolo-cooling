@@ -72,7 +72,10 @@ load_config (const gchar *hwmon_root, gboolean *made_up, GError **error)
 static gboolean
 on_tick (gpointer data)
 {
-  mc_engine_tick (engine, g_get_monotonic_time () / G_USEC_PER_SEC);
+  gint64 now = g_get_monotonic_time () / G_USEC_PER_SEC;
+
+  mc_engine_tick (engine, now);
+  mc_control_after_tick (engine, config_path, now);
   notify ("WATCHDOG=1");
   return G_SOURCE_CONTINUE;
 }

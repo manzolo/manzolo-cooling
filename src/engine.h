@@ -28,6 +28,24 @@ void mc_engine_failsafe (McEngine *engine);
 /* The speed the channel was last given, -1 when it has none. */
 gint mc_engine_duty (McEngine *engine, const gchar *channel_id);
 
+/* Where the load of the processor is read: /proc/stat, or a file like it. */
+void mc_engine_set_proc_stat (McEngine *engine, const gchar *path);
+/* How busy the processor was between the last two ticks, -1: not known. */
+gint mc_engine_cpu_load (McEngine *engine);
+
+/* The channel at full speed for some seconds, so that who listens can tell
+ * which fan it is. FALSE when there is no such channel. */
+gboolean mc_engine_identify (McEngine *engine, const gchar *channel_id, gint64 now, gint seconds);
+
+/* Looks for the slowest speed at which the fan still turns: down five
+ * points every ten seconds until it stops. FALSE for a pump, and for a fan
+ * that does not tell how fast it turns. */
+gboolean mc_engine_calibrate (McEngine *engine, const gchar *channel_id, gint64 now);
+gboolean mc_engine_calibrating (McEngine *engine, const gchar *channel_id);
+/* One search that has ended, each told once: the minimum to give the
+ * channel, or -1 when the fan never turned. */
+gboolean mc_engine_calibrated (McEngine *engine, const gchar **channel_id, gint *min);
+
 /* What the machine has, as the regulator last saw it: not to be kept. */
 McInventory *mc_engine_inventory (McEngine *engine);
 /* What decided the speed of the channel ("cpu 58°C", "by hand"), or NULL. */

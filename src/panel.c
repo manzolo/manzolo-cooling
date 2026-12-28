@@ -15,7 +15,8 @@ typedef struct
 {
   Panel     *panel;
   gchar     *id;
-  GtkWidget *row, *name, *detail, *rpm, *level, *percent, *toggle, *scale;
+  GtkWidget *row, *name, *detail, *rpm, *level, *percent, *toggle, *scale, *calibrate;
+  gchar     *shown_name;
   guint      send_source;   /* the speed by hand, told when the hand stops */
   gint64     touched;       /* when the person last moved something here */
 } Row;
@@ -28,24 +29,50 @@ struct _Panel
   GHashTable *rows;      /* channel id -> Row */
   GHashTable *values;    /* sensor id -> the label with its temperature */
   gchar     *rows_key, *values_key, *gpus_key;
-  GKeyFile  *history;
+  GKeyFile  *history, *status;
+  GtkWidget *curve_pick, *curve_about, *curve_area, *curve_apply, *curve_revert;
+  GArray    *points;     /* Dot: the curve being looked at, or changed */
+  gchar     *curve;      /* its name */
+  gboolean   dirty;      /* changed here and not told yet */
+  gint       dragged;    /* the point under the hand, -1: none */
   gboolean   updating;   /* the window is being filled: not the person's doing */
   gboolean   may_write;
-  guint      timer, ticks;
+  guint      timer, ticks, said_source;
 };
 
 static const gchar *const profile_ids[] = { "quiet", "balanced", "performance", "full" };
 static const gchar *const profile_names[] = { N_("Quiet"), N_("Balanced"), N_("Performance"), N_("Full speed") };
 
+typedef struct
+{
+  gint temp, duty;
+} Dot;
+
 static void refresh (Panel *panel);
 
 /* ---- telling the regulator ---- */
 
+static gboolean
+on_said (gpointer data)
+{
+  Panel *panel = data;
+
+  panel->said_source = 0;
+  gtk_revealer_set_reveal_child (GTK_REVEALER (panel->message_bar), FALSE);
+  return G_SOURCE_REMOVE;
+}
+
+/* A line above the pages, which goes away by itself after a while. */
 static void
 say (Panel *panel, const gchar *text)
 {
+  if (panel->said_source != 0)
+    g_source_remove (panel->said_source);
+  panel->said_source = 0;
   gtk_label_set_text (GTK_LABEL (panel->message), text != NULL ? text : "");
   gtk_revealer_set_reveal_child (GTK_REVEALER (panel->message_bar), text != NULL);
+  if (text != NULL)
+    panel->said_source = g_timeout_add_seconds (12, on_said, panel);
 }
 
 static void
@@ -82,6 +109,7 @@ row_free (gpointer data)
   if (row->send_source != 0)
     g_source_remove (row->send_source);
   g_free (row->id);
+  g_free (row->shown_name);
   g_free (row);
 }
 
@@ -124,6 +152,91 @@ on_toggle (GtkSwitch *toggle, gboolean automatic, gpointer data)
   tell (row->panel, line);
   g_free (line);
   return TRUE;    /* the switch moves when the regulator says it did */
+}
+
+static void
+on_rename (GtkMenuItem *item, gpointer data)
+{
+  Row *row = data;
+  GtkWidget *dialog = gtk_dialog_new_with_buttons (_("Rename"), GTK_WINDOW (row->panel->window),
+                                                   GTK_DIALOG_MODAL | GTK_DIALOG_USE_HEADER_BAR,
+                                                   _("_Cancel"), GTK_RESPONSE_CANCEL,
+                                                   _("_Rename"), GTK_RESPONSE_OK, NULL);
+  GtkWidget *entry = gtk_entry_new ();
+
+  gtk_widget_set_name (dialog, "rename");
+  gtk_entry_set_text (GTK_ENTRY (entry), row->shown_name != NULL ? row->shown_name : "");
+  gtk_entry_set_max_length (GTK_ENTRY (entry), 60);
+  gtk_entry_set_activates_default (GTK_ENTRY (entry), TRUE);
+  g_object_set (entry, "margin", 14, NULL);
+  gtk_container_add (GTK_CONTAINER (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), entry);
+  gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+  gtk_widget_show_all (dialog);
+  if (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK)
+    {
+      gchar *line = g_strdup_printf ("name %s %s", row->id, gtk_entry_get_text (GTK_ENTRY (entry)));
+
+      tell (row->panel, line);
+      g_free (line);
+    }
+  gtk_widget_destroy (dialog);
+}
+
+static void
+on_identify (GtkMenuItem *item, gpointer data)
+{
+  Row *row = data;
+  gchar *line = g_strconcat ("identify ", row->id, NULL);
+
+  tell (row->panel, line);
+  g_free (line);
+}
+
+static void
+on_calibrate (GtkMenuItem *item, gpointer data)
+{
+  Row *row = data;
+  GtkWidget *dialog = gtk_message_dialog_new (GTK_WINDOW (row->panel->window), GTK_DIALOG_MODAL,
+                                              GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
+                                              _("Look for the slowest speed of \"%s\"?"),
+                                              row->shown_name != NULL ? row->shown_name : row->id);
+
+  gtk_widget_set_name (dialog, "calibrate");
+  gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog), "%s",
+      _("The fan slows down five points every ten seconds until it stops, for a minute or so; "
+        "then it goes back to its speed, and its minimum becomes the slowest speed at which it still turned, "
+        "with a margin. If something gets hot in the meantime the search is given up."));
+  gtk_dialog_add_buttons (GTK_DIALOG (dialog), _("_Cancel"), GTK_RESPONSE_CANCEL, _("_Look for it"), GTK_RESPONSE_OK, NULL);
+  if (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK)
+    {
+      gchar *line = g_strconcat ("calibrate ", row->id, NULL);
+
+      tell (row->panel, line);
+      g_free (line);
+    }
+  gtk_widget_destroy (dialog);
+}
+
+static GtkWidget *
+row_menu (Row *row)
+{
+  GtkWidget *button = gtk_menu_button_new (), *menu = gtk_menu_new (), *item;
+
+  gtk_button_set_image (GTK_BUTTON (button), gtk_image_new_from_icon_name ("view-more-symbolic", GTK_ICON_SIZE_BUTTON));
+  gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
+  gtk_widget_set_valign (button, GTK_ALIGN_CENTER);
+  item = gtk_menu_item_new_with_mnemonic (_("_Rename…"));
+  g_signal_connect (item, "activate", G_CALLBACK (on_rename), row);
+  gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
+  item = gtk_menu_item_new_with_mnemonic (_("_Which one is it? Full speed for ten seconds"));
+  g_signal_connect (item, "activate", G_CALLBACK (on_identify), row);
+  gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
+  row->calibrate = gtk_menu_item_new_with_mnemonic (_("_Look for its slowest speed…"));
+  g_signal_connect (row->calibrate, "activate", G_CALLBACK (on_calibrate), row);
+  gtk_menu_shell_append (GTK_MENU_SHELL (menu), row->calibrate);
+  gtk_widget_show_all (menu);
+  gtk_menu_button_set_popup (GTK_MENU_BUTTON (button), menu);
+  return button;
 }
 
 static GtkWidget *
@@ -200,6 +313,7 @@ row_new (Panel *panel, const gchar *id)
   gtk_widget_set_size_request (row->scale, 190, -1);
   g_signal_connect (row->scale, "value-changed", G_CALLBACK (on_scale), row);
   gtk_grid_attach (GTK_GRID (grid), row->scale, 6, 0, 1, 1);
+  gtk_grid_attach (GTK_GRID (grid), row_menu (row), 7, 0, 1, 1);
 
   gtk_container_add (GTK_CONTAINER (row->row), grid);
   gtk_widget_show_all (row->row);
@@ -218,6 +332,19 @@ why_text (const gchar *why)
     return g_strdup (_("safe speed: a sensor cannot be read"));
   if (g_str_has_prefix (why, "critical"))
     return g_strdup (_("critical temperature"));
+  if (g_str_has_prefix (why, "looking for"))
+    return g_strdup (_("looking for its slowest speed…"));
+  if (g_str_has_prefix (why, "full speed"))
+    return g_strdup (_("full speed for ten seconds: this is the one"));
+  if (g_str_has_suffix (why, ", busy"))
+    {
+      /* "cpu 58°C, busy": the curve looks ahead */
+      gchar *curve = g_strndup (why, strlen (why) - strlen (", busy"));
+      gchar *text = g_strdup_printf (_("%s, under load"), curve);
+
+      g_free (curve);
+      return text;
+    }
   return g_strdup (why);
 }
 
@@ -235,6 +362,11 @@ row_fill (Row *row, GKeyFile *status, const gchar *group)
   gint duty = g_key_file_get_integer (status, group, "duty", NULL);
   gint min = g_key_file_get_integer (status, group, "min", NULL);
 
+  g_free (row->shown_name);
+  row->shown_name = g_strdup (name);
+  gtk_widget_set_sensitive (row->calibrate, row->panel->may_write && !pump
+                                            && g_key_file_has_key (status, group, "rpm", NULL)
+                                            && !g_key_file_get_boolean (status, group, "calibrating", NULL));
   text = pump ? g_strdup_printf (_("%s (pump)"), name) : g_strdup (name);
   gtk_label_set_text (GTK_LABEL (row->name), text);
   g_free (text);
@@ -563,6 +695,374 @@ on_draw_chart (GtkWidget *widget, cairo_t *cr, gpointer data)
   return FALSE;
 }
 
+/* ---- the curves ---- */
+
+#define CURVE_LOW  20.0     /* degrees at the left edge */
+#define CURVE_HIGH 100.0
+
+static void
+curve_box (GtkWidget *area, gdouble *left, gdouble *top, gdouble *width, gdouble *height)
+{
+  *left = 48;
+  *top = 14;
+  *width = gtk_widget_get_allocated_width (area) - *left - 16;
+  *height = gtk_widget_get_allocated_height (area) - *top - 30;
+}
+
+static void
+dot_place (GtkWidget *area, const Dot *dot, gdouble *x, gdouble *y)
+{
+  gdouble left, top, width, height;
+
+  curve_box (area, &left, &top, &width, &height);
+  *x = left + (CLAMP (dot->temp, CURVE_LOW, CURVE_HIGH) - CURVE_LOW) / (CURVE_HIGH - CURVE_LOW) * width;
+  *y = top + height - dot->duty / 100.0 * height;
+}
+
+/* The points of the curve that is picked, as the regulator has them. */
+static void
+curve_load (Panel *panel)
+{
+  gchar *group, *text;
+  gchar **words;
+  guint i;
+
+  g_array_set_size (panel->points, 0);
+  panel->dirty = FALSE;
+  panel->dragged = -1;
+  if (panel->curve == NULL || panel->status == NULL)
+    return;
+  group = g_strconcat ("curve ", panel->curve, NULL);
+  text = g_key_file_get_string (panel->status, group, "points", NULL);
+  words = g_strsplit (text != NULL ? text : "", " ", -1);
+  for (i = 0; words[i] != NULL; i++)
+    {
+      Dot dot;
+
+      if (sscanf (words[i], "%d:%d", &dot.temp, &dot.duty) == 2)
+        g_array_append_val (panel->points, dot);
+    }
+  g_strfreev (words);
+  g_free (text);
+  g_free (group);
+}
+
+static void
+curve_show (Panel *panel)
+{
+  gchar *group, *sensors, *load, *text;
+
+  gtk_widget_set_sensitive (panel->curve_apply, panel->dirty && panel->may_write);
+  gtk_widget_set_sensitive (panel->curve_revert, panel->dirty);
+  gtk_widget_queue_draw (panel->curve_area);
+  if (panel->curve == NULL || panel->status == NULL)
+    {
+      gtk_label_set_text (GTK_LABEL (panel->curve_about), "");
+      return;
+    }
+  group = g_strconcat ("curve ", panel->curve, NULL);
+  sensors = g_key_file_get_string (panel->status, group, "sensors", NULL);
+  load = g_key_file_get_string (panel->status, group, "load", NULL);
+  if (sensors != NULL && g_str_has_suffix (sensors, ";"))
+    sensors[strlen (sensors) - 1] = '\0';
+  if (g_strcmp0 (load, "cpu") == 0)
+    text = g_strdup_printf (_("It looks at: %s. It looks ahead when the processor is busy."), sensors);
+  else if (g_strcmp0 (load, "gpu") == 0)
+    text = g_strdup_printf (_("It looks at: %s. It looks ahead when the card is busy."), sensors);
+  else
+    text = g_strdup_printf (_("It looks at: %s."), sensors);
+  gtk_label_set_text (GTK_LABEL (panel->curve_about), text);
+  g_free (text);
+  g_free (load);
+  g_free (sensors);
+  g_free (group);
+}
+
+static void
+on_curve_picked (GtkComboBox *combo, gpointer data)
+{
+  Panel *panel = data;
+
+  if (panel->updating)
+    return;
+  g_free (panel->curve);
+  panel->curve = g_strdup (gtk_combo_box_get_active_id (combo));
+  curve_load (panel);
+  curve_show (panel);
+}
+
+static void
+fill_curves (Panel *panel, GKeyFile *status)
+{
+  gchar **groups = groups_of (status, "curve ");
+  gchar *key = g_strjoinv ("|", groups);
+  guint i;
+
+  if (g_strcmp0 (key, panel->gpus_key) != 0)
+    {
+      gtk_combo_box_text_remove_all (GTK_COMBO_BOX_TEXT (panel->curve_pick));
+      for (i = 0; groups[i] != NULL; i++)
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (panel->curve_pick),
+                                   groups[i] + strlen ("curve "), groups[i] + strlen ("curve "));
+      g_free (panel->gpus_key);
+      panel->gpus_key = g_strdup (key);
+      if (panel->curve == NULL || !gtk_combo_box_set_active_id (GTK_COMBO_BOX (panel->curve_pick), panel->curve))
+        {
+          g_free (panel->curve);
+          panel->curve = groups[0] != NULL ? g_strdup (groups[0] + strlen ("curve ")) : NULL;
+          gtk_combo_box_set_active_id (GTK_COMBO_BOX (panel->curve_pick), panel->curve);
+          panel->dirty = FALSE;
+        }
+    }
+  /* what the hand is changing is not taken away from under it */
+  if (!panel->dirty)
+    curve_load (panel);
+  curve_show (panel);
+  g_free (key);
+  g_strfreev (groups);
+}
+
+static gboolean
+on_draw_curve (GtkWidget *widget, cairo_t *cr, gpointer data)
+{
+  Panel *panel = data;
+  gdouble left, top, width, height, x, y;
+  GdkRGBA ink;
+  guint i;
+
+  curve_box (widget, &left, &top, &width, &height);
+  if (width < 60 || height < 40)
+    return FALSE;
+  gtk_style_context_get_color (gtk_widget_get_style_context (widget), GTK_STATE_FLAG_NORMAL, &ink);
+  cairo_select_font_face (cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+  cairo_set_font_size (cr, 11);
+  cairo_set_line_width (cr, 1);
+  for (i = 0; i <= 4; i++)
+    {
+      gchar text[16];
+
+      y = floor (top + height - i * height / 4) + 0.5;
+      cairo_set_source_rgba (cr, ink.red, ink.green, ink.blue, 0.15);
+      cairo_move_to (cr, left, y);
+      cairo_line_to (cr, left + width, y);
+      cairo_stroke (cr);
+      cairo_set_source_rgba (cr, ink.red, ink.green, ink.blue, 0.7);
+      g_snprintf (text, sizeof text, "%u%%", i * 25);
+      cairo_move_to (cr, 8, y + 4);
+      cairo_show_text (cr, text);
+    }
+  for (i = 0; i <= 8; i++)
+    {
+      gchar text[16];
+
+      x = floor (left + i * width / 8) + 0.5;
+      cairo_set_source_rgba (cr, ink.red, ink.green, ink.blue, 0.15);
+      cairo_move_to (cr, x, top);
+      cairo_line_to (cr, x, top + height);
+      cairo_stroke (cr);
+      cairo_set_source_rgba (cr, ink.red, ink.green, ink.blue, 0.7);
+      g_snprintf (text, sizeof text, "%.0f °C", CURVE_LOW + i * 10.0);
+      cairo_move_to (cr, x - 14, top + height + 18);
+      cairo_show_text (cr, text);
+    }
+  if (panel->points->len == 0)
+    return FALSE;
+
+  /* flat before the first point and after the last one */
+  cairo_set_source_rgb (cr, 0.31, 0.70, 1.00);
+  cairo_set_line_width (cr, 2.5);
+  dot_place (widget, &g_array_index (panel->points, Dot, 0), &x, &y);
+  cairo_move_to (cr, left, y);
+  for (i = 0; i < panel->points->len; i++)
+    {
+      dot_place (widget, &g_array_index (panel->points, Dot, i), &x, &y);
+      cairo_line_to (cr, x, y);
+    }
+  cairo_line_to (cr, left + width, y);
+  cairo_stroke (cr);
+  for (i = 0; i < panel->points->len; i++)
+    {
+      const Dot *dot = &g_array_index (panel->points, Dot, i);
+      gchar text[24];
+
+      dot_place (widget, dot, &x, &y);
+      cairo_new_sub_path (cr);
+      cairo_arc (cr, x, y, (gint) i == panel->dragged ? 8 : 6, 0, 2 * G_PI);
+      cairo_set_source_rgb (cr, 0.31, 0.70, 1.00);
+      cairo_fill_preserve (cr);
+      cairo_set_source_rgb (cr, 1, 1, 1);
+      cairo_set_line_width (cr, 1.5);
+      cairo_stroke (cr);
+      cairo_set_source_rgba (cr, ink.red, ink.green, ink.blue, 0.9);
+      g_snprintf (text, sizeof text, "%d°: %d%%", dot->temp, dot->duty);
+      cairo_move_to (cr, MIN (x + 8, left + width - 60), MAX (y - 9, top + 10));
+      cairo_show_text (cr, text);
+    }
+
+  /* where the temperature is now */
+  if (panel->status != NULL && panel->curve != NULL)
+    {
+      gchar *group = g_strconcat ("curve ", panel->curve, NULL);
+      gchar *now = g_key_file_get_string (panel->status, group, "celsius", NULL);
+
+      if (now != NULL)
+        {
+          Dot here = { (gint) (g_ascii_strtod (now, NULL) + 0.5), 0 };
+          const double dashes[] = { 4, 4 };
+
+          dot_place (widget, &here, &x, &y);
+          cairo_set_source_rgb (cr, 1.00, 0.60, 0.20);
+          cairo_set_line_width (cr, 1.5);
+          cairo_set_dash (cr, dashes, 2, 0);
+          cairo_move_to (cr, x, top);
+          cairo_line_to (cr, x, top + height);
+          cairo_stroke (cr);
+          cairo_set_dash (cr, NULL, 0, 0);
+          cairo_move_to (cr, MIN (x + 5, left + width - 70), top + 11);
+          cairo_show_text (cr, _("now"));
+        }
+      g_free (now);
+      g_free (group);
+    }
+  return FALSE;
+}
+
+/* The point under (x, y), -1 when there is none near. */
+static gint
+dot_at (Panel *panel, gdouble x, gdouble y)
+{
+  guint i;
+
+  for (i = 0; i < panel->points->len; i++)
+    {
+      gdouble px, py;
+
+      dot_place (panel->curve_area, &g_array_index (panel->points, Dot, i), &px, &py);
+      if (fabs (px - x) <= 12 && fabs (py - y) <= 12)
+        return (gint) i;
+    }
+  return -1;
+}
+
+/* What (x, y) is in degrees and percent. */
+static Dot
+dot_from (Panel *panel, gdouble x, gdouble y)
+{
+  gdouble left, top, width, height;
+  Dot dot;
+
+  curve_box (panel->curve_area, &left, &top, &width, &height);
+  dot.temp = (gint) floor (CURVE_LOW + (x - left) / width * (CURVE_HIGH - CURVE_LOW) + 0.5);
+  dot.duty = (gint) floor ((top + height - y) / height * 100 + 0.5);
+  dot.temp = CLAMP (dot.temp, (gint) CURVE_LOW, (gint) CURVE_HIGH);
+  dot.duty = CLAMP (dot.duty, 0, 100);
+  return dot;
+}
+
+/* A point is kept between its neighbours: hotter is never slower. */
+static void
+dot_move (Panel *panel, gint index, Dot to)
+{
+  Dot *dot = &g_array_index (panel->points, Dot, index);
+  gint low_t = (gint) CURVE_LOW, high_t = (gint) CURVE_HIGH, low_d = 0, high_d = 100;
+
+  if (index > 0)
+    {
+      low_t = g_array_index (panel->points, Dot, index - 1).temp + 1;
+      low_d = g_array_index (panel->points, Dot, index - 1).duty;
+    }
+  if (index + 1 < (gint) panel->points->len)
+    {
+      high_t = g_array_index (panel->points, Dot, index + 1).temp - 1;
+      high_d = g_array_index (panel->points, Dot, index + 1).duty;
+    }
+  dot->temp = CLAMP (to.temp, low_t, MAX (low_t, high_t));
+  dot->duty = CLAMP (to.duty, low_d, high_d);
+  panel->dirty = TRUE;
+}
+
+static gboolean
+on_curve_press (GtkWidget *widget, GdkEventButton *event, gpointer data)
+{
+  Panel *panel = data;
+  gint index = dot_at (panel, event->x, event->y);
+
+  if (!panel->may_write || panel->curve == NULL)
+    return TRUE;
+  if (event->button == 3 && index >= 0 && panel->points->len > 1)
+    {
+      g_array_remove_index (panel->points, index);
+      panel->dirty = TRUE;
+    }
+  else if (event->button == 1 && event->type == GDK_2BUTTON_PRESS && index < 0)
+    {
+      Dot dot = dot_from (panel, event->x, event->y);
+      guint at = 0;
+
+      /* in its place by temperature, then squeezed between its neighbours */
+      while (at < panel->points->len && g_array_index (panel->points, Dot, at).temp < dot.temp)
+        at++;
+      if (at < panel->points->len && g_array_index (panel->points, Dot, at).temp == dot.temp)
+        return TRUE;
+      g_array_insert_val (panel->points, at, dot);
+      dot_move (panel, (gint) at, dot);
+    }
+  else if (event->button == 1 && event->type == GDK_BUTTON_PRESS)
+    panel->dragged = index;
+  curve_show (panel);
+  return TRUE;
+}
+
+static gboolean
+on_curve_motion (GtkWidget *widget, GdkEventMotion *event, gpointer data)
+{
+  Panel *panel = data;
+
+  if (panel->dragged < 0 || panel->dragged >= (gint) panel->points->len)
+    return TRUE;
+  dot_move (panel, panel->dragged, dot_from (panel, event->x, event->y));
+  curve_show (panel);
+  return TRUE;
+}
+
+static gboolean
+on_curve_release (GtkWidget *widget, GdkEventButton *event, gpointer data)
+{
+  Panel *panel = data;
+
+  panel->dragged = -1;
+  gtk_widget_queue_draw (widget);
+  return TRUE;
+}
+
+static void
+on_curve_apply (GtkButton *button, gpointer data)
+{
+  Panel *panel = data;
+  GString *line = g_string_new ("points ");
+  guint i;
+
+  g_string_append (line, panel->curve);
+  for (i = 0; i < panel->points->len; i++)
+    {
+      const Dot *dot = &g_array_index (panel->points, Dot, i);
+
+      g_string_append_printf (line, " %d:%d", dot->temp, dot->duty);
+    }
+  panel->dirty = FALSE;
+  tell (panel, line->str);
+  g_string_free (line, TRUE);
+}
+
+static void
+on_curve_revert (GtkButton *button, gpointer data)
+{
+  Panel *panel = data;
+
+  curve_load (panel);
+  curve_show (panel);
+}
+
 /* ---- asking ---- */
 
 static void
@@ -607,8 +1107,10 @@ refresh (Panel *panel)
   fill_fans (panel, status);
   fill_sensors (panel, status);
   fill_gpus (panel, status);
+  g_clear_pointer (&panel->status, g_key_file_free);
+  panel->status = status;
+  fill_curves (panel, status);
   panel->updating = FALSE;
-  g_key_file_free (status);
 
   /* the last half hour moves slowly: asked every third time */
   if (panel->ticks++ % 3 == 0)
@@ -658,9 +1160,15 @@ on_destroy (GtkWidget *window, gpointer data)
   Panel *panel = data;
 
   g_source_remove (panel->timer);
+  if (panel->said_source != 0)
+    g_source_remove (panel->said_source);
   g_hash_table_destroy (panel->rows);
   g_hash_table_destroy (panel->values);
   g_clear_pointer (&panel->history, g_key_file_free);
+  g_clear_pointer (&panel->status, g_key_file_free);
+  g_array_free (panel->points, TRUE);
+  g_free (panel->curve);
+  g_free (panel->gpus_key);
   mc_client_free (panel->client);
   g_free (panel->rows_key);
   g_free (panel->values_key);
@@ -687,6 +1195,8 @@ mc_panel_new (GtkApplication *app)
   panel->client = mc_client_new (NULL);
   panel->rows = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, row_free);
   panel->values = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  panel->points = g_array_new (FALSE, FALSE, sizeof (Dot));
+  panel->dragged = -1;
 
   panel->window = gtk_application_window_new (app);
   gtk_window_set_default_size (GTK_WINDOW (panel->window), 940, 560);
@@ -743,6 +1253,44 @@ mc_panel_new (GtkApplication *app)
   g_object_set (panel->sensors, "margin", 8, NULL);
   gtk_box_pack_start (GTK_BOX (page), scrolled (panel->sensors), TRUE, TRUE, 0);
   gtk_stack_add_titled (GTK_STACK (panel->stack), page, "temperatures", _("Temperatures"));
+
+  /* the curves */
+  page = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
+  g_object_set (page, "margin", 12, NULL);
+  {
+    GtkWidget *bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+
+    panel->curve_pick = gtk_combo_box_text_new ();
+    gtk_widget_set_name (panel->curve_pick, "curve-pick");
+    g_signal_connect (panel->curve_pick, "changed", G_CALLBACK (on_curve_picked), panel);
+    gtk_box_pack_start (GTK_BOX (bar), gtk_label_new (_("Curve")), FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (bar), panel->curve_pick, FALSE, FALSE, 0);
+    panel->curve_about = dim_label (NULL);
+    gtk_label_set_ellipsize (GTK_LABEL (panel->curve_about), PANGO_ELLIPSIZE_END);
+    gtk_box_pack_start (GTK_BOX (bar), panel->curve_about, TRUE, TRUE, 0);
+    panel->curve_revert = gtk_button_new_with_mnemonic (_("_Undo"));
+    g_signal_connect (panel->curve_revert, "clicked", G_CALLBACK (on_curve_revert), panel);
+    gtk_box_pack_start (GTK_BOX (bar), panel->curve_revert, FALSE, FALSE, 0);
+    panel->curve_apply = gtk_button_new_with_mnemonic (_("_Apply"));
+    gtk_widget_set_name (panel->curve_apply, "curve-apply");
+    gtk_style_context_add_class (gtk_widget_get_style_context (panel->curve_apply), "suggested-action");
+    g_signal_connect (panel->curve_apply, "clicked", G_CALLBACK (on_curve_apply), panel);
+    gtk_box_pack_start (GTK_BOX (bar), panel->curve_apply, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (page), bar, FALSE, FALSE, 0);
+  }
+  panel->curve_area = gtk_drawing_area_new ();
+  gtk_widget_set_name (panel->curve_area, "curve-area");
+  gtk_widget_add_events (panel->curve_area, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_BUTTON1_MOTION_MASK);
+  g_signal_connect (panel->curve_area, "draw", G_CALLBACK (on_draw_curve), panel);
+  g_signal_connect (panel->curve_area, "button-press-event", G_CALLBACK (on_curve_press), panel);
+  g_signal_connect (panel->curve_area, "motion-notify-event", G_CALLBACK (on_curve_motion), panel);
+  g_signal_connect (panel->curve_area, "button-release-event", G_CALLBACK (on_curve_release), panel);
+  gtk_box_pack_start (GTK_BOX (page), panel->curve_area, TRUE, TRUE, 0);
+  label = dim_label (_("Drag a point to move it; a double click adds one, the right button takes one away. "
+                       "Hotter is never slower. Nothing changes until you press Apply."));
+  gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
+  gtk_box_pack_start (GTK_BOX (page), label, FALSE, FALSE, 0);
+  gtk_stack_add_titled (GTK_STACK (panel->stack), page, "curves", _("Curves"));
 
   /* the cards */
   panel->gpus = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);

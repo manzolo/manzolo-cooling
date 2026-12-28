@@ -7,6 +7,7 @@
  */
 #include <gtk/gtk.h>
 #include <signal.h>
+#include <sys/prctl.h>
 #include <string.h>
 
 #include "fake.h"
@@ -127,6 +128,38 @@ in_file (const gchar *text)
   return there;
 }
 
+/* A press, a move or a release on the drawing of the curve, at so many
+ * degrees and percent: the same arithmetic as the panel's. */
+static void
+on_curve (GdkEventType type, gdouble degrees, gdouble percent)
+{
+  GtkWidget *area = named ("curve-area");
+  gdouble left = 48, top = 14;
+  gdouble width = gtk_widget_get_allocated_width (area) - left - 16;
+  gdouble height = gtk_widget_get_allocated_height (area) - top - 30;
+  GdkEvent *event = gdk_event_new (type);
+  gdouble x = left + (degrees - 20) / 80 * width, y = top + height - percent / 100 * height;
+  gboolean handled;
+
+  if (type == GDK_MOTION_NOTIFY)
+    {
+      event->motion.window = g_object_ref (gtk_widget_get_window (area));
+      event->motion.x = x;
+      event->motion.y = y;
+      g_signal_emit_by_name (area, "motion-notify-event", event, &handled);
+    }
+  else
+    {
+      event->button.window = g_object_ref (gtk_widget_get_window (area));
+      event->button.x = x;
+      event->button.y = y;
+      event->button.button = 1;
+      g_signal_emit_by_name (area, type == GDK_BUTTON_RELEASE ? "button-release-event" : "button-press-event",
+                             event, &handled);
+    }
+  gdk_event_free (event);
+}
+
 static gboolean
 on_step (gpointer data)
 {
@@ -195,13 +228,43 @@ on_step (gpointer data)
     case 8:
       CHECK (children (named ("gpus")) == 1);
       snapshot ("05-nvidia.png");
+      gtk_stack_set_visible_child_name (GTK_STACK (named ("pages")), "curves");
+      break;
+    case 9:   /* the first point of the curve, from 50 degrees and 20% to 60 and 30 */
+      CHECK (g_strcmp0 (gtk_combo_box_get_active_id (GTK_COMBO_BOX (named ("curve-pick"))), "cpu") == 0);
+      CHECK (!gtk_widget_get_sensitive (named ("curve-apply")));
+      on_curve (GDK_BUTTON_PRESS, 50, 20);
+      on_curve (GDK_MOTION_NOTIFY, 60, 30);
+      /* a point does not pass its neighbour: the second one stays below 78 */
+      on_curve (GDK_BUTTON_RELEASE, 60, 30);
+      on_curve (GDK_BUTTON_PRESS, 65, 45);
+      on_curve (GDK_MOTION_NOTIFY, 95, 45);
+      on_curve (GDK_BUTTON_RELEASE, 95, 45);
+      break;
+    case 10:
+      CHECK (gtk_widget_get_sensitive (named ("curve-apply")));
+      CHECK (!in_file ("points=60:30"));           /* nothing changes until Apply */
+      snapshot ("07-curve-changed.png");
+      gtk_button_clicked (GTK_BUTTON (named ("curve-apply")));
+      break;
+    case 11:
+      CHECK (in_file ("points=60:30 77:45 78:75 85:100"));
+      if (!in_file ("points=60:30 77:45 78:75 85:100"))
+        {
+          gchar *file = NULL;
+
+          g_file_get_contents (conf, &file, NULL, NULL);
+          g_printerr ("message: %s\n%s\n", gtk_label_get_text (GTK_LABEL (named ("message"))), file);
+          g_free (file);
+        }
+      CHECK (!gtk_widget_get_sensitive (named ("curve-apply")));
       /* the regulator goes away: the window says what to do */
       kill (daemon_pid, SIGTERM);
       break;
-    case 9:
-    case 10:
+    case 12:
+    case 13:
       break;
-    case 11:
+    case 14:
       CHECK (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (named ("outer"))), "offline") == 0);
       CHECK (front () == 60);   /* and it left the fans at the safe speed */
       snapshot ("06-offline.png");
@@ -210,6 +273,13 @@ on_step (gpointer data)
     }
   step++;
   return G_SOURCE_CONTINUE;
+}
+
+/* The regulator of the test does not outlive the test, however it ends. */
+static void
+die_with_parent (gpointer data)
+{
+  prctl (PR_SET_PDEATHSIG, SIGTERM);
 }
 
 static void
@@ -251,7 +321,8 @@ main (int argc, char **argv)
   args[i++] = "--socket";
   args[i++] = socket_path;
   args[i] = NULL;
-  g_assert_true (g_spawn_async (NULL, args, NULL, G_SPAWN_STDOUT_TO_DEV_NULL, NULL, NULL, &daemon_pid, NULL));
+  g_assert_true (g_spawn_async (NULL, args, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL | G_SPAWN_DO_NOT_REAP_CHILD,
+                                die_with_parent, NULL, &daemon_pid, NULL));
   for (i = 0; i < 50 && !g_file_test (socket_path, G_FILE_TEST_EXISTS); i++)
     g_usleep (100000);
 

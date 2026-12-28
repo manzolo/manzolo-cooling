@@ -92,7 +92,7 @@ configure_file(
 # file says: the module is tested on machines that have no such card.
 fake_nvml = shared_module('fake-nvml', 'tests/fake-nvml.c', name_prefix: '')
 
-foreach name : ['inventory', 'config', 'engine', 'nvidia', 'control']
+foreach name : ['inventory', 'config', 'engine', 'nvidia', 'control', 'ahead']
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
       dependencies: core_dep,

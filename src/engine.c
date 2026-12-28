@@ -1,6 +1,7 @@
 /* engine.c - the regulator. */
 #include "engine.h"
 
+#include <stdio.h>
 #include <string.h>
 
 /* A speed that does not change is written again after this many seconds: a
@@ -17,7 +18,17 @@ typedef struct
   gboolean missing;         /* said once, not at every tick */
   gboolean refused;
   gchar   *why;             /* what decided the speed, for who asks */
+  gint64   identify_until;  /* at full speed until then, to be told apart */
+  gboolean forced;          /* a speed that is not the regulator's: back at once after */
+  gboolean calibrating;
+  gint     cal_duty;        /* the speed being tried */
+  gint     cal_ok;          /* the slowest at which it turned, -1: none yet */
+  gint64   cal_step_at;
+  gboolean cal_done;        /* a result nobody has taken yet */
+  gint     cal_result;
 } State;
+
+#define CALIBRATION_STEP_SECONDS 10
 
 /* What a curve saw at the last tick, and in the last half hour. */
 typedef struct
@@ -25,6 +36,7 @@ typedef struct
   gint     duty;            /* -1: none of its sensors could be read */
   gdouble  hottest;
   gboolean critical;
+  gboolean ahead;           /* its processor or card is busy */
   GArray  *history;         /* McSample */
 } Seen;
 
@@ -58,6 +70,9 @@ struct _McEngine
   GHashTable  *states;       /* channel id -> State */
   GHashTable  *blind;        /* names of the curves that see no sensor */
   GHashTable  *seen;         /* curve name -> Seen */
+  gchar       *proc_stat;
+  guint64      cpu_busy, cpu_total;
+  gint         cpu_load;     /* percent between the last two ticks, -1: not known */
 };
 
 static State *
@@ -85,6 +100,8 @@ mc_engine_new (McConfig *config, const gchar *hwmon_root, gboolean dry)
   engine->hwmon_root = g_strdup (hwmon_root);
   engine->dry = dry;
   engine->stale = TRUE;
+  engine->proc_stat = g_strdup ("/proc/stat");
+  engine->cpu_load = -1;
   engine->states = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, state_free);
   engine->seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, seen_free);
   engine->blind = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
@@ -102,6 +119,7 @@ mc_engine_free (McEngine *engine)
   g_hash_table_destroy (engine->blind);
   g_hash_table_destroy (engine->seen);
   g_free (engine->hwmon_root);
+  g_free (engine->proc_stat);
   g_free (engine);
 }
 
@@ -138,7 +156,7 @@ floor_of (const McChannel *channel)
 /* The speed a curve asks for now, -1 when none of its sensors can be read.
  * `hottest` is what it saw. */
 static gint
-curve_duty (McEngine *engine, const McCurve *curve, gdouble *hottest, gboolean *critical)
+curve_duty (McEngine *engine, const McCurve *curve, gdouble *hottest, gboolean *critical, gint ahead)
 {
   gboolean seen = FALSE;
   guint i;
@@ -177,7 +195,56 @@ curve_duty (McEngine *engine, const McCurve *curve, gdouble *hottest, gboolean *
     *critical = TRUE;
   if (engine->config->profile == MC_PROFILE_FULL)
     return 100;
-  return mc_points_duty (curve->points, *hottest - mc_profile_shift (engine->config->profile));
+  return mc_points_duty (curve->points, *hottest - mc_profile_shift (engine->config->profile) + ahead);
+}
+
+/* How busy the processor was since the last time this was asked. */
+static void
+look_at_processor (McEngine *engine)
+{
+  gchar *text = NULL;
+  unsigned long long field[8] = { 0 };
+  guint64 busy, total;
+  gint got;
+
+  engine->cpu_load = -1;
+  if (!g_file_get_contents (engine->proc_stat, &text, NULL, NULL))
+    return;
+  /* cpu user nice system idle iowait irq softirq steal */
+  got = sscanf (text, "cpu %llu %llu %llu %llu %llu %llu %llu %llu", &field[0], &field[1], &field[2],
+                &field[3], &field[4], &field[5], &field[6], &field[7]);
+  g_free (text);
+  if (got < 4)
+    return;
+  total = field[0] + field[1] + field[2] + field[3] + field[4] + field[5] + field[6] + field[7];
+  busy = total - field[3] - field[4];
+  if (engine->cpu_total != 0 && total > engine->cpu_total && busy >= engine->cpu_busy)
+    engine->cpu_load = (gint) ((busy - engine->cpu_busy) * 100 / (total - engine->cpu_total));
+  engine->cpu_busy = busy;
+  engine->cpu_total = total;
+}
+
+/* How busy what the curve looks at is, -1 when it is not told. */
+static gint
+load_of (McEngine *engine, const McCurve *curve)
+{
+  gint load = -1;
+  guint i;
+
+  if (curve->load == NULL)
+    return -1;
+  if (strcmp (curve->load, "cpu") == 0)
+    return engine->cpu_load;
+  for (i = 0; curve->sensors[i] != NULL; i++)
+    {
+      McSensor *sensor = mc_inventory_sensor (engine->inventory, curve->sensors[i]);
+      gint fan, one;
+      gdouble watts;
+
+      if (sensor != NULL && mc_nvidia_details (sensor, &fan, &watts, &one))
+        load = MAX (load, one);
+    }
+  return load;
 }
 
 /* Tells the chip that we drive this fan, and remembers who did. */
@@ -204,7 +271,7 @@ tick_channel (McEngine *engine, const McChannel *channel, gint64 now)
   State *state = state_of (engine, channel->id);
   McFan *fan = mc_inventory_fan (engine->inventory, channel->id);
   gchar *why = NULL;
-  gboolean critical = FALSE, blind = FALSE, apply = FALSE;
+  gboolean critical = FALSE, blind = FALSE, apply = FALSE, at_once = FALSE;
   gint target = -1;
   GError *error = NULL;
   guint i;
@@ -242,7 +309,7 @@ tick_channel (McEngine *engine, const McChannel *channel, gint64 now)
         {
           target = seen->duty;
           g_free (why);
-          why = g_strdup_printf ("%s %.0f°C", channel->curves[i], seen->hottest);
+          why = g_strdup_printf ("%s %.0f°C%s", channel->curves[i], seen->hottest, seen->ahead ? ", busy" : "");
         }
     }
 
@@ -268,7 +335,65 @@ tick_channel (McEngine *engine, const McChannel *channel, gint64 now)
     }
   target = CLAMP (MAX (target, floor_of (channel)), 0, 100);
 
-  if (state->duty < 0 || channel->manual || critical)
+  /* the search for the slowest speed: below the minimum on purpose */
+  if (state->calibrating)
+    {
+      gint rpm = -1;
+
+      at_once = TRUE;
+      if (critical || blind || channel->pump)
+        {
+          mc_log ("%s: the search for its minimum is given up, it is not the moment", channel->name);
+          state->calibrating = FALSE;
+        }
+      else if (now >= state->cal_step_at)
+        {
+          if (!mc_fan_rpm (fan, &rpm))
+            {
+              mc_log ("%s: it does not tell how fast it turns, no minimum can be found", channel->name);
+              state->calibrating = FALSE;
+            }
+          else if (rpm > 0 && state->cal_duty > 0)
+            {
+              state->cal_ok = state->cal_duty;
+              state->cal_duty -= 5;
+              state->cal_step_at = now + CALIBRATION_STEP_SECONDS;
+            }
+          else
+            {
+              /* stopped; or still turning at zero, and then it never stops */
+              state->cal_result = rpm > 0 ? 0 : state->cal_ok < 0 ? -1 : MIN (state->cal_ok + 5, 100);
+              state->cal_done = TRUE;
+              state->calibrating = FALSE;
+              if (state->cal_result < 0)
+                mc_log ("%s: it does not turn at %d%%, its minimum stays as it is", channel->name, state->cal_duty);
+              else
+                mc_log ("%s: it still turns at %d%%, its minimum becomes %d%%", channel->name,
+                        rpm > 0 ? 0 : state->cal_ok, state->cal_result);
+            }
+        }
+      if (state->calibrating)
+        {
+          target = state->cal_duty;
+          g_free (why);
+          why = g_strdup ("looking for its minimum");
+        }
+    }
+  if (now < state->identify_until)
+    {
+      target = 100;
+      g_free (why);
+      why = g_strdup ("full speed, to tell which one it is");
+      at_once = TRUE;
+      state->forced = TRUE;
+    }
+  else if (state->forced)
+    {
+      at_once = TRUE;
+      state->forced = FALSE;
+    }
+
+  if (state->duty < 0 || channel->manual || critical || at_once)
     {
       apply = target != state->duty;
       state->down_since = -1;
@@ -345,6 +470,7 @@ mc_engine_tick (McEngine *engine, gint64 now)
   guint i;
 
   look_again (engine);
+  look_at_processor (engine);
   /* each curve looks once, whoever follows it */
   for (i = 0; i < engine->config->curves->len; i++)
     {
@@ -357,8 +483,18 @@ mc_engine_tick (McEngine *engine, gint64 now)
           seen->history = g_array_new (FALSE, FALSE, sizeof (McSample));
           g_hash_table_insert (engine->seen, g_strdup (curve->name), seen);
         }
+      {
+        gint load = load_of (engine, curve);
+
+        /* busy from 90, calm again below 60: in between it stays as it was */
+        if (load >= 90)
+          seen->ahead = TRUE;
+        else if (load < 60)
+          seen->ahead = FALSE;
+      }
       seen->critical = FALSE;
-      seen->duty = curve_duty (engine, curve, &seen->hottest, &seen->critical);
+      seen->duty = curve_duty (engine, curve, &seen->hottest, &seen->critical,
+                               seen->ahead ? engine->config->load_ahead : 0);
       if (seen->duty >= 0)
         {
           McSample sample = { now, (gfloat) seen->hottest };
@@ -371,6 +507,93 @@ mc_engine_tick (McEngine *engine, gint64 now)
     }
   for (i = 0; i < engine->config->channels->len; i++)
     tick_channel (engine, engine->config->channels->pdata[i], now);
+}
+
+void
+mc_engine_set_proc_stat (McEngine *engine, const gchar *path)
+{
+  g_free (engine->proc_stat);
+  engine->proc_stat = g_strdup (path);
+  engine->cpu_total = 0;
+}
+
+gint
+mc_engine_cpu_load (McEngine *engine)
+{
+  return engine->cpu_load;
+}
+
+static const McChannel *
+channel_in (const McConfig *config, const gchar *id)
+{
+  guint i;
+
+  for (i = 0; i < config->channels->len; i++)
+    if (strcmp (((McChannel *) config->channels->pdata[i])->id, id) == 0)
+      return config->channels->pdata[i];
+  return NULL;
+}
+
+gboolean
+mc_engine_identify (McEngine *engine, const gchar *channel_id, gint64 now, gint seconds)
+{
+  if (channel_in (engine->config, channel_id) == NULL)
+    return FALSE;
+  state_of (engine, channel_id)->identify_until = now + seconds;
+  return TRUE;
+}
+
+gboolean
+mc_engine_calibrate (McEngine *engine, const gchar *channel_id, gint64 now)
+{
+  const McChannel *channel = channel_in (engine->config, channel_id);
+  McFan *fan;
+  State *state;
+  gint rpm;
+
+  look_again (engine);
+  fan = channel != NULL ? mc_inventory_fan (engine->inventory, channel_id) : NULL;
+  if (fan == NULL || channel->pump || !mc_fan_rpm (fan, &rpm))
+    return FALSE;
+  state = state_of (engine, channel_id);
+  state->calibrating = TRUE;
+  state->cal_done = FALSE;
+  state->cal_ok = -1;
+  /* from where it is, but not from high up: it would take minutes */
+  state->cal_duty = MIN (state->duty >= 0 ? state->duty : 30, 30) / 5 * 5;
+  state->cal_step_at = now + CALIBRATION_STEP_SECONDS;
+  mc_log ("%s: looking for its minimum, from %d%% down", channel->name, state->cal_duty);
+  return TRUE;
+}
+
+gboolean
+mc_engine_calibrating (McEngine *engine, const gchar *channel_id)
+{
+  State *state = g_hash_table_lookup (engine->states, channel_id);
+
+  return state != NULL && state->calibrating;
+}
+
+gboolean
+mc_engine_calibrated (McEngine *engine, const gchar **channel_id, gint *min)
+{
+  GHashTableIter iter;
+  gpointer id, value;
+
+  g_hash_table_iter_init (&iter, engine->states);
+  while (g_hash_table_iter_next (&iter, &id, &value))
+    {
+      State *state = value;
+
+      if (state->cal_done)
+        {
+          state->cal_done = FALSE;
+          *channel_id = id;
+          *min = state->cal_result;
+          return TRUE;
+        }
+    }
+  return FALSE;
 }
 
 McInventory *

@@ -32,6 +32,7 @@ typedef struct
   gchar **sensors;    /* the hottest one counts */
   GArray *points;     /* McPoint, temperatures going up */
   gint    critical;   /* from here every fan on this curve is at 100; 0: never */
+  gchar  *load;       /* "cpu" or "gpu": when it is busy the curve looks ahead; NULL: never */
 } McCurve;
 
 typedef struct
@@ -68,6 +69,7 @@ typedef struct
   gint failsafe;        /* the speed when the regulator cannot see, or leaves */
   gint down_deadband;   /* slowing down by less than this is not worth it */
   gint down_delay;      /* seconds a lower speed must last before it is taken */
+  gint load_ahead;      /* degrees a busy processor or card is taken to be hotter */
   GPtrArray *curves;
   GPtrArray *channels;
 } McConfig;

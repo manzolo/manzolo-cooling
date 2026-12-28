@@ -65,6 +65,7 @@ status_text (McEngine *engine, gboolean may_write)
   g_key_file_set_string (file, "daemon", "profile", mc_profile_name (config->profile));
   g_key_file_set_boolean (file, "daemon", "may-write", may_write);
   g_key_file_set_integer (file, "daemon", "interval", config->interval);
+  g_key_file_set_integer (file, "daemon", "cpu-load", mc_engine_cpu_load (engine));
 
   for (i = 0; i < inventory->sensors->len; i++)
     {
@@ -96,6 +97,7 @@ status_text (McEngine *engine, gboolean may_write)
                                   g_strv_length (curve->sensors));
       g_key_file_set_string (file, group, "points", points);
       g_key_file_set_integer (file, group, "critical", curve->critical);
+      g_key_file_set_string (file, group, "load", curve->load != NULL ? curve->load : "");
       if (history != NULL && history->len > 0)
         set_double (file, group, "celsius", g_array_index (history, McSample, history->len - 1).celsius);
       g_free (points);
@@ -122,6 +124,7 @@ status_text (McEngine *engine, gboolean may_write)
       if (fan != NULL && mc_fan_rpm (fan, &rpm))
         g_key_file_set_integer (file, group, "rpm", rpm);
       g_key_file_set_string (file, group, "why", why != NULL ? why : "");
+      g_key_file_set_boolean (file, group, "calibrating", mc_engine_calibrating (engine, channel->id));
       g_free (group);
     }
 
@@ -236,6 +239,27 @@ change (McEngine *engine, const gchar *path, const gchar *group, const gchar *ke
   return g_strdup ("ok");
 }
 
+void
+mc_control_after_tick (McEngine *engine, const gchar *config_path, gint64 now)
+{
+  const gchar *id;
+  gint min;
+
+  while (mc_engine_calibrated (engine, &id, &min))
+    if (min >= 0)
+      {
+        gchar *group = g_strconcat ("channel ", id, NULL);
+        gchar *value = g_strdup_printf ("%d", min);
+        gchar *answer = change (engine, config_path, group, "min", value, now);
+
+        if (strcmp (answer, "ok") != 0)
+          mc_log ("%s: the minimum that was found could not be written: %s", id, answer);
+        g_free (answer);
+        g_free (value);
+        g_free (group);
+      }
+}
+
 gchar *
 mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
             gboolean may_write, gint64 now)
@@ -250,7 +274,9 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
   else if (count == 1 && strcmp (words[0], "history") == 0)
     answer = history_text (engine, now);
   else if (count == 0 || (strcmp (words[0], "profile") != 0 && strcmp (words[0], "mode") != 0
-                          && strcmp (words[0], "manual") != 0 && strcmp (words[0], "name") != 0))
+                          && strcmp (words[0], "manual") != 0 && strcmp (words[0], "name") != 0
+                          && strcmp (words[0], "points") != 0 && strcmp (words[0], "identify") != 0
+                          && strcmp (words[0], "calibrate") != 0))
     answer = g_strdup ("error not a command");
   else if (!may_write)
     answer = g_strdup ("error you may look, not change: only root and who is in the group sudo can");
@@ -262,6 +288,38 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
         answer = g_strdup ("error profile: quiet, balanced, performance or full");
       else
         answer = change (engine, config_path, "daemon", "profile", words[1], now);
+    }
+  else if (strcmp (words[0], "points") == 0)
+    {
+      if (count != 3 || mc_config_curve (mc_engine_config (engine), words[1]) == NULL)
+        answer = g_strdup ("error no such curve");
+      else
+        {
+          gchar *group = g_strconcat ("curve ", words[1], NULL);
+
+          answer = change (engine, config_path, group, "points", g_strstrip (words[2]), now);
+          g_free (group);
+        }
+    }
+  else if (count == 2 && strcmp (words[0], "identify") == 0)
+    {
+      if (mc_engine_identify (engine, words[1], now, 10))
+        {
+          mc_engine_tick (engine, now);
+          answer = g_strdup ("ok");
+        }
+      else
+        answer = g_strdup ("error no such channel");
+    }
+  else if (count == 2 && strcmp (words[0], "calibrate") == 0)
+    {
+      if (mc_engine_calibrate (engine, words[1], now))
+        {
+          mc_engine_tick (engine, now);
+          answer = g_strdup ("ok");
+        }
+      else
+        answer = g_strdup ("error not for a pump, nor for a fan that does not tell how fast it turns");
     }
   else if (count != 3 || channel_of (engine, words[1]) == NULL)
     answer = g_strdup ("error no such channel");

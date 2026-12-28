@@ -84,7 +84,13 @@ nvmlDeviceGetPowerUsage (void *device, unsigned int *milliwatts)
 int
 nvmlDeviceGetUtilizationRates (void *device, unsigned int *both)
 {
+  char word[32];
+  const char *second;
+
+  /* "70 95" in the state: 70 degrees, 95 percent busy */
   both[0] = 7;
   both[1] = 3;
+  if (state (word, sizeof word) && (second = strchr (word, ' ')) != NULL)
+    both[0] = (unsigned int) atoi (second + 1);
   return 0;
 }

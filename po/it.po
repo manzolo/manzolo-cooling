@@ -110,3 +110,69 @@ msgid "The regulator does not answer.\n\nIt is the service that drives the fans,
 "sudo systemctl enable --now manzolo-cooling\njournalctl -u manzolo-cooling -n 20"
 msgstr "Il regolatore non risponde.\n\nÈ il servizio che comanda le ventole, con o senza questa finestra:\n\n"
 "sudo systemctl enable --now manzolo-cooling\njournalctl -u manzolo-cooling -n 20"
+
+msgid "Rename"
+msgstr "Rinomina"
+
+msgid "_Cancel"
+msgstr "_Annulla"
+
+msgid "_Rename"
+msgstr "_Rinomina"
+
+msgid "Look for the slowest speed of \"%s\"?"
+msgstr "Cerco la velocità più bassa di «%s»?"
+
+msgid "The fan slows down five points every ten seconds until it stops, for a minute or so; "
+"then it goes back to its speed, and its minimum becomes the slowest speed at which it still turned, "
+"with a margin. If something gets hot in the meantime the search is given up."
+msgstr "La ventola rallenta di cinque punti ogni dieci secondi finché si ferma, per un minuto circa; "
+"poi torna alla sua velocità, e il suo minimo diventa la velocità più bassa a cui girava ancora, "
+"con un margine. Se nel frattempo qualcosa si scalda la ricerca viene abbandonata."
+
+msgid "_Look for it"
+msgstr "_Cerca"
+
+msgid "_Rename…"
+msgstr "_Rinomina…"
+
+msgid "_Which one is it? Full speed for ten seconds"
+msgstr "_Qual è? Al massimo per dieci secondi"
+
+msgid "_Look for its slowest speed…"
+msgstr "_Cerca la sua velocità più bassa…"
+
+msgid "looking for its slowest speed…"
+msgstr "cerco la sua velocità più bassa…"
+
+msgid "full speed for ten seconds: this is the one"
+msgstr "al massimo per dieci secondi: è questa"
+
+msgid "%s, under load"
+msgstr "%s, sotto carico"
+
+msgid "It looks at: %s. It looks ahead when the processor is busy."
+msgstr "Guarda: %s. Anticipa quando il processore è sotto carico."
+
+msgid "It looks at: %s. It looks ahead when the card is busy."
+msgstr "Guarda: %s. Anticipa quando la scheda è sotto carico."
+
+msgid "It looks at: %s."
+msgstr "Guarda: %s."
+
+msgid "Curve"
+msgstr "Curva"
+
+msgid "_Undo"
+msgstr "A_nnulla"
+
+msgid "_Apply"
+msgstr "_Applica"
+
+msgid "Drag a point to move it; a double click adds one, the right button takes one away. "
+"Hotter is never slower. Nothing changes until you press Apply."
+msgstr "Trascina un punto per spostarlo; un doppio clic ne aggiunge uno, il tasto destro lo toglie. "
+"Più caldo non è mai più lento. Non cambia niente finché non premi Applica."
+
+msgid "Curves"
+msgstr "Curve"
