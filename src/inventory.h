@@ -49,6 +49,10 @@ McFan    *mc_inventory_fan    (McInventory *inventory, const gchar *id);
 
 /* The module of the NVIDIA cards: adds one sensor for each. */
 void mc_nvidia_scan (McInventory *inventory, const gchar *library);
+/* What else a card tells, -1 for what it does not: how fast its own fan
+ * turns (percent), how much it draws, how busy it is (percent). FALSE when
+ * the sensor is not of a card. */
+gboolean mc_nvidia_details (const McSensor *sensor, gint *fan, gdouble *watts, gint *load);
 
 /* FALSE when it cannot be read, or when what it says is not a temperature
  * (a probe that is not plugged in says -40). */

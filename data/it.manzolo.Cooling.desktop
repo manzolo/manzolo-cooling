@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Manzolo Cooling
+GenericName=Fan Control
+GenericName[it]=Controllo delle ventole
+Comment=See and drive the fans, the pump and the temperatures of this computer
+Comment[it]=Guarda e comanda ventole, pompa e temperature di questo computer
+Exec=manzolo-cooling
+Icon=it.manzolo.Cooling
+Terminal=false
+Categories=System;Monitor;GTK;
+Keywords=fan;pump;temperature;cooling;pwm;
+Keywords[it]=ventola;ventole;pompa;temperatura;raffreddamento;
+StartupNotify=true
+StartupWMClass=it.manzolo.Cooling

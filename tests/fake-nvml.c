@@ -66,3 +66,25 @@ nvmlDeviceGetTemperature (void *device, int kind, unsigned int *degrees)
   *degrees = (unsigned int) atoi (word);
   return 0;
 }
+
+int
+nvmlDeviceGetFanSpeed (void *device, unsigned int *percent)
+{
+  *percent = 30;
+  return 0;
+}
+
+int
+nvmlDeviceGetPowerUsage (void *device, unsigned int *milliwatts)
+{
+  *milliwatts = 25500;
+  return 0;
+}
+
+int
+nvmlDeviceGetUtilizationRates (void *device, unsigned int *both)
+{
+  both[0] = 7;
+  both[1] = 3;
+  return 0;
+}

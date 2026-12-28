@@ -28,6 +28,19 @@ void mc_engine_failsafe (McEngine *engine);
 /* The speed the channel was last given, -1 when it has none. */
 gint mc_engine_duty (McEngine *engine, const gchar *channel_id);
 
+/* What the machine has, as the regulator last saw it: not to be kept. */
+McInventory *mc_engine_inventory (McEngine *engine);
+/* What decided the speed of the channel ("cpu 58°C", "by hand"), or NULL. */
+const gchar *mc_engine_why (McEngine *engine, const gchar *channel_id);
+
+/* What a curve saw, tick by tick, in the last half hour. */
+typedef struct
+{
+  gint64 at;        /* the `now` of that tick */
+  gfloat celsius;   /* its hottest sensor */
+} McSample;
+const GArray *mc_engine_history (McEngine *engine, const gchar *curve_name);
+
 /* The same as mc_engine_failsafe for who was not there before: a regulator
  * that died without saying goodbye. With no configuration, every fan that
  * is driven by hand. */

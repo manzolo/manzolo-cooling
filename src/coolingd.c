@@ -1,16 +1,22 @@
 /* coolingd.c - manzolo-coolingd, the regulator as a service: it runs as
  * root from boot, with or without the panel. */
+#include <gio/gio.h>
+#include <gio/gunixsocketaddress.h>
 #include <glib-unix.h>
 #include <glib.h>
+#include <glib/gstdio.h>
+#include <grp.h>
+#include <pwd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
 
-#include "engine.h"
+#include "control.h"
 
 #define DEFAULT_CONFIG "/etc/manzolo-cooling.conf"
+#define DEFAULT_SOCKET "/run/manzolo-cooling/socket"
 
 static McEngine *engine;
 static GMainLoop *loop;
@@ -80,6 +86,126 @@ on_leave (gpointer data)
 
 static guint tick_source;
 
+/* ---- the panel: a socket anyone can ask, and some can tell ---- */
+
+typedef struct
+{
+  GSocketConnection *connection;
+  GDataInputStream  *lines;
+  gboolean           may_write;
+} Peer;
+
+/* Root, who runs the regulator, and who could become root anyway. */
+static gboolean
+may_write (uid_t uid)
+{
+  static const gchar *const groups[] = { "sudo", "wheel", "manzolo-cooling", NULL };
+  struct passwd *user;
+  gid_t list[128];
+  gint count = G_N_ELEMENTS (list), i, j;
+
+  if (uid == 0 || uid == geteuid ())
+    return TRUE;
+  user = getpwuid (uid);
+  if (user == NULL || getgrouplist (user->pw_name, user->pw_gid, list, &count) < 0)
+    return FALSE;
+  for (i = 0; i < count; i++)
+    {
+      struct group *group = getgrgid (list[i]);
+
+      for (j = 0; group != NULL && groups[j] != NULL; j++)
+        if (strcmp (group->gr_name, groups[j]) == 0)
+          return TRUE;
+    }
+  return FALSE;
+}
+
+static void
+peer_free (Peer *peer)
+{
+  g_io_stream_close (G_IO_STREAM (peer->connection), NULL, NULL);
+  g_object_unref (peer->lines);
+  g_object_unref (peer->connection);
+  g_free (peer);
+}
+
+static void
+on_line (GObject *source, GAsyncResult *result, gpointer data)
+{
+  Peer *peer = data;
+  gchar *line = g_data_input_stream_read_line_finish_utf8 (peer->lines, result, NULL, NULL);
+  gchar *answer, *whole;
+  gboolean sent;
+
+  if (line == NULL || strlen (line) > 200)
+    {
+      g_free (line);
+      peer_free (peer);
+      return;
+    }
+  answer = mc_command (engine, config_path, line, peer->may_write, g_get_monotonic_time () / G_USEC_PER_SEC);
+  /* a line with a point alone ends every answer */
+  whole = g_strconcat (answer, g_str_has_suffix (answer, "\n") ? "" : "\n", ".\n", NULL);
+  sent = g_output_stream_write_all (g_io_stream_get_output_stream (G_IO_STREAM (peer->connection)),
+                                    whole, strlen (whole), NULL, NULL, NULL);
+  g_free (whole);
+  g_free (answer);
+  g_free (line);
+  if (!sent)
+    {
+      peer_free (peer);
+      return;
+    }
+  g_data_input_stream_read_line_async (peer->lines, G_PRIORITY_DEFAULT, NULL, on_line, peer);
+}
+
+static gboolean
+on_incoming (GSocketService *service, GSocketConnection *connection, GObject *source, gpointer data)
+{
+  GSocket *socket = g_socket_connection_get_socket (connection);
+  GCredentials *who = g_socket_get_credentials (socket, NULL);
+  Peer *peer = g_new0 (Peer, 1);
+
+  /* a panel that stops reading must not stop the regulator */
+  g_socket_set_timeout (socket, 2);
+  peer->connection = g_object_ref (connection);
+  peer->lines = g_data_input_stream_new (g_io_stream_get_input_stream (G_IO_STREAM (connection)));
+  g_filter_input_stream_set_close_base_stream (G_FILTER_INPUT_STREAM (peer->lines), FALSE);
+  peer->may_write = who != NULL && may_write (g_credentials_get_unix_user (who, NULL));
+  g_clear_object (&who);
+  g_data_input_stream_read_line_async (peer->lines, G_PRIORITY_DEFAULT, NULL, on_line, peer);
+  return TRUE;
+}
+
+static GSocketService *
+listen_on (const gchar *path)
+{
+  GSocketService *service = g_socket_service_new ();
+  GSocketAddress *address = g_unix_socket_address_new (path);
+  gchar *folder = g_path_get_dirname (path);
+  GError *error = NULL;
+
+  g_mkdir_with_parents (folder, 0755);
+  g_free (folder);
+  g_unlink (path);
+  if (!g_socket_listener_add_address (G_SOCKET_LISTENER (service), address, G_SOCKET_TYPE_STREAM,
+                                      G_SOCKET_PROTOCOL_DEFAULT, NULL, NULL, &error))
+    {
+      /* the fans are regulated all the same: only the panel will not find us */
+      mc_log ("%s: %s; no panel can connect", path, error->message);
+      g_clear_error (&error);
+      g_clear_object (&service);
+    }
+  else
+    {
+      /* anyone may ask; who may tell is decided connection by connection */
+      g_chmod (path, 0666);
+      g_signal_connect (service, "incoming", G_CALLBACK (on_incoming), NULL);
+    }
+  g_object_unref (address);
+  return service;
+}
+
 static gboolean
 on_reload (gpointer data)
 {
@@ -138,12 +264,14 @@ list (const gchar *hwmon_root)
 int
 main (int argc, char **argv)
 {
-  gchar *hwmon_root = NULL;
+  gchar *hwmon_root = NULL, *socket_path = NULL;
+  GSocketService *service;
   gboolean want_list = FALSE, want_default = FALSE, want_check = FALSE;
   gboolean want_failsafe = FALSE, want_version = FALSE, dry = FALSE, made_up = FALSE;
   GOptionEntry entries[] = {
     { "config", 'c', 0, G_OPTION_ARG_FILENAME, &config_path, "The configuration (default " DEFAULT_CONFIG ")", "FILE" },
     { "hwmon-root", 0, 0, G_OPTION_ARG_FILENAME, &hwmon_root, "Where the sensors are (default /sys/class/hwmon)", "DIR" },
+    { "socket", 0, 0, G_OPTION_ARG_FILENAME, &socket_path, "Where the panel finds the regulator (default " DEFAULT_SOCKET ")", "FILE" },
     { "list", 'l', 0, G_OPTION_ARG_NONE, &want_list, "Show the sensors and the fans of this machine, and leave", NULL },
     { "print-config", 0, 0, G_OPTION_ARG_NONE, &want_default, "Write a configuration for this machine, and leave", NULL },
     { "check", 0, 0, G_OPTION_ARG_NONE, &want_check, "Say whether the configuration is right, and leave", NULL },
@@ -242,10 +370,16 @@ main (int argc, char **argv)
   g_unix_signal_add (SIGHUP, on_reload, hwmon_root);
   on_tick (NULL);
   tick_source = g_timeout_add_seconds (config->interval, on_tick, NULL);
+  service = listen_on (socket_path != NULL ? socket_path : DEFAULT_SOCKET);
   notify ("READY=1");
   g_main_loop_run (loop);
 
   notify ("STOPPING=1");
+  if (service != NULL)
+    {
+      g_socket_service_stop (service);
+      g_unlink (socket_path != NULL ? socket_path : DEFAULT_SOCKET);
+    }
   mc_engine_failsafe (engine);
   mc_engine_free (engine);
   g_main_loop_unref (loop);

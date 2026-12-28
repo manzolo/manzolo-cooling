@@ -1,0 +1,292 @@
+/* control.c - the answers of the regulator to the panel. */
+#include "control.h"
+
+#include <string.h>
+
+gboolean
+mc_config_set (const gchar *path, const gchar *group, const gchar *key,
+               const gchar *value, GError **error)
+{
+  GKeyFile *file = g_key_file_new ();
+  gchar *text = NULL;
+  McConfig *config;
+  gboolean ok = FALSE;
+
+  if (!g_key_file_load_from_file (file, path, G_KEY_FILE_KEEP_COMMENTS, error))
+    goto out;
+  g_key_file_set_string (file, group, key, value);
+  text = g_key_file_to_data (file, NULL, NULL);
+  config = mc_config_parse (text, error);
+  if (config == NULL)
+    goto out;
+  mc_config_free (config);
+  ok = g_file_set_contents (path, text, -1, error);
+
+out:
+  g_free (text);
+  g_key_file_free (file);
+  return ok;
+}
+
+static gchar *
+points_text (const GArray *points)
+{
+  GString *text = g_string_new (NULL);
+  guint i;
+
+  for (i = 0; i < points->len; i++)
+    {
+      const McPoint *point = &g_array_index (points, McPoint, i);
+
+      g_string_append_printf (text, "%s%d:%d", i > 0 ? " " : "", point->temp, point->duty);
+    }
+  return g_string_free (text, FALSE);
+}
+
+static void
+set_double (GKeyFile *file, const gchar *group, const gchar *key, gdouble value)
+{
+  gchar text[G_ASCII_DTOSTR_BUF_SIZE];
+
+  /* with a point, whatever the language of who runs the regulator */
+  g_key_file_set_string (file, group, key, g_ascii_formatd (text, sizeof text, "%.1f", value));
+}
+
+static gchar *
+status_text (McEngine *engine, gboolean may_write)
+{
+  const McConfig *config = mc_engine_config (engine);
+  McInventory *inventory = mc_engine_inventory (engine);
+  GKeyFile *file = g_key_file_new ();
+  gchar *text;
+  guint i;
+
+  g_key_file_set_string (file, "daemon", "version", APP_VERSION);
+  g_key_file_set_string (file, "daemon", "profile", mc_profile_name (config->profile));
+  g_key_file_set_boolean (file, "daemon", "may-write", may_write);
+  g_key_file_set_integer (file, "daemon", "interval", config->interval);
+
+  for (i = 0; i < inventory->sensors->len; i++)
+    {
+      const McSensor *sensor = inventory->sensors->pdata[i];
+      gchar *group = g_strconcat ("sensor ", sensor->id, NULL);
+      gdouble celsius, watts;
+      gint fan, load;
+
+      g_key_file_set_string (file, group, "label", sensor->label != NULL ? sensor->label : "");
+      if (mc_sensor_read (sensor, &celsius))
+        set_double (file, group, "celsius", celsius);
+      if (mc_nvidia_details (sensor, &fan, &watts, &load))
+        {
+          g_key_file_set_integer (file, group, "gpu-fan", fan);
+          set_double (file, group, "gpu-watts", watts);
+          g_key_file_set_integer (file, group, "gpu-load", load);
+        }
+      g_free (group);
+    }
+
+  for (i = 0; i < config->curves->len; i++)
+    {
+      const McCurve *curve = config->curves->pdata[i];
+      gchar *group = g_strconcat ("curve ", curve->name, NULL);
+      gchar *points = points_text (curve->points);
+      const GArray *history = mc_engine_history (engine, curve->name);
+
+      g_key_file_set_string_list (file, group, "sensors", (const gchar *const *) curve->sensors,
+                                  g_strv_length (curve->sensors));
+      g_key_file_set_string (file, group, "points", points);
+      g_key_file_set_integer (file, group, "critical", curve->critical);
+      if (history != NULL && history->len > 0)
+        set_double (file, group, "celsius", g_array_index (history, McSample, history->len - 1).celsius);
+      g_free (points);
+      g_free (group);
+    }
+
+  for (i = 0; i < config->channels->len; i++)
+    {
+      const McChannel *channel = config->channels->pdata[i];
+      gchar *group = g_strconcat ("channel ", channel->id, NULL);
+      McFan *fan = mc_inventory_fan (inventory, channel->id);
+      const gchar *why = mc_engine_why (engine, channel->id);
+      gint rpm;
+
+      g_key_file_set_string (file, group, "name", channel->name);
+      g_key_file_set_string (file, group, "mode", channel->manual ? "manual" : "auto");
+      g_key_file_set_integer (file, group, "manual", channel->manual_duty);
+      g_key_file_set_integer (file, group, "min", channel->pump ? MAX (channel->min, MC_PUMP_FLOOR) : channel->min);
+      g_key_file_set_boolean (file, group, "pump", channel->pump);
+      g_key_file_set_string_list (file, group, "curves", (const gchar *const *) channel->curves,
+                                  g_strv_length (channel->curves));
+      g_key_file_set_boolean (file, group, "present", fan != NULL);
+      g_key_file_set_integer (file, group, "duty", mc_engine_duty (engine, channel->id));
+      if (fan != NULL && mc_fan_rpm (fan, &rpm))
+        g_key_file_set_integer (file, group, "rpm", rpm);
+      g_key_file_set_string (file, group, "why", why != NULL ? why : "");
+      g_free (group);
+    }
+
+  /* what could be driven and is not in the configuration */
+  for (i = 0; i < inventory->fans->len; i++)
+    {
+      const McFan *fan = inventory->fans->pdata[i];
+      gchar *group;
+      gint value, enable = mc_fan_enable (fan);
+      guint j;
+      gboolean ours = FALSE;
+
+      for (j = 0; !ours && j < config->channels->len; j++)
+        ours = strcmp (((McChannel *) config->channels->pdata[j])->id, fan->id) == 0;
+      if (ours)
+        continue;
+      group = g_strconcat ("fan ", fan->id, NULL);
+      g_key_file_set_string (file, group, "label", fan->label != NULL ? fan->label : "");
+      if (mc_fan_get (fan, &value))
+        g_key_file_set_integer (file, group, "duty", value);
+      if (mc_fan_rpm (fan, &value))
+        g_key_file_set_integer (file, group, "rpm", value);
+      g_key_file_set_boolean (file, group, "firmware", enable >= 0 && enable != 1);
+      g_free (group);
+    }
+
+  text = g_key_file_to_data (file, NULL, NULL);
+  g_key_file_free (file);
+  return text;
+}
+
+static gchar *
+history_text (McEngine *engine, gint64 now)
+{
+  const McConfig *config = mc_engine_config (engine);
+  GKeyFile *file = g_key_file_new ();
+  gchar *text;
+  guint i, j;
+
+  for (i = 0; i < config->curves->len; i++)
+    {
+      const McCurve *curve = config->curves->pdata[i];
+      const GArray *history = mc_engine_history (engine, curve->name);
+      GString *samples = g_string_new (NULL);
+      gchar *group = g_strconcat ("curve ", curve->name, NULL);
+
+      /* seconds ago:degrees, the oldest first */
+      for (j = 0; history != NULL && j < history->len; j++)
+        {
+          const McSample *sample = &g_array_index (history, McSample, j);
+          gchar number[G_ASCII_DTOSTR_BUF_SIZE];
+
+          g_string_append_printf (samples, "%s%" G_GINT64_FORMAT ":%s", j > 0 ? " " : "", now - sample->at,
+                                  g_ascii_formatd (number, sizeof number, "%.1f", sample->celsius));
+        }
+      g_key_file_set_string (file, group, "samples", samples->str);
+      g_string_free (samples, TRUE);
+      g_free (group);
+    }
+  text = g_key_file_to_data (file, NULL, NULL);
+  g_key_file_free (file);
+  return text;
+}
+
+static const McChannel *
+channel_of (McEngine *engine, const gchar *id)
+{
+  const McConfig *config = mc_engine_config (engine);
+  guint i;
+
+  for (i = 0; i < config->channels->len; i++)
+    {
+      const McChannel *channel = config->channels->pdata[i];
+
+      if (strcmp (channel->id, id) == 0)
+        return channel;
+    }
+  return NULL;
+}
+
+/* Writes the change, reads the file again and acts on it at once. */
+static gchar *
+change (McEngine *engine, const gchar *path, const gchar *group, const gchar *key,
+        const gchar *value, gint64 now)
+{
+  GError *error = NULL;
+  McConfig *config;
+  gchar *answer;
+
+  if (!g_file_test (path, G_FILE_TEST_EXISTS))
+    {
+      /* the regulator was running on what it made up: that becomes the file */
+      gchar *text = mc_config_default_text (mc_engine_inventory (engine));
+      gchar *profile = g_strdup_printf ("profile=%s", mc_profile_name (mc_engine_config (engine)->profile));
+      GString *whole = g_string_new (text);
+
+      g_string_replace (whole, "profile=balanced", profile, 1);
+      g_file_set_contents (path, whole->str, -1, NULL);
+      g_string_free (whole, TRUE);
+      g_free (profile);
+      g_free (text);
+    }
+  if (!mc_config_set (path, group, key, value, &error)
+      || (config = mc_config_load (path, &error)) == NULL)
+    {
+      answer = g_strdup_printf ("error %s", error->message);
+      g_clear_error (&error);
+      return answer;
+    }
+  mc_engine_set_config (engine, config);
+  mc_engine_tick (engine, now);
+  return g_strdup ("ok");
+}
+
+gchar *
+mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
+            gboolean may_write, gint64 now)
+{
+  gchar *clean = g_strstrip (g_strdup (line));
+  gchar **words = g_strsplit (clean, " ", 3);
+  guint count = g_strv_length (words);
+  gchar *answer = NULL;
+
+  if (count == 1 && strcmp (words[0], "status") == 0)
+    answer = status_text (engine, may_write);
+  else if (count == 1 && strcmp (words[0], "history") == 0)
+    answer = history_text (engine, now);
+  else if (count == 0 || (strcmp (words[0], "profile") != 0 && strcmp (words[0], "mode") != 0
+                          && strcmp (words[0], "manual") != 0 && strcmp (words[0], "name") != 0))
+    answer = g_strdup ("error not a command");
+  else if (!may_write)
+    answer = g_strdup ("error you may look, not change: only root and who is in the group sudo can");
+  else if (strcmp (words[0], "profile") == 0)
+    {
+      McProfile profile;
+
+      if (count != 2 || !mc_profile_parse (words[1], &profile))
+        answer = g_strdup ("error profile: quiet, balanced, performance or full");
+      else
+        answer = change (engine, config_path, "daemon", "profile", words[1], now);
+    }
+  else if (count != 3 || channel_of (engine, words[1]) == NULL)
+    answer = g_strdup ("error no such channel");
+  else
+    {
+      gchar *group = g_strconcat ("channel ", words[1], NULL);
+
+      g_strstrip (words[2]);
+      if (strcmp (words[0], "mode") == 0)
+        {
+          if (strcmp (words[2], "auto") != 0 && strcmp (words[2], "manual") != 0)
+            answer = g_strdup ("error mode: auto or manual");
+          else
+            answer = change (engine, config_path, group, "mode", words[2], now);
+        }
+      else if (strcmp (words[0], "manual") == 0)
+        answer = change (engine, config_path, group, "manual", words[2], now);
+      else if (*words[2] == '\0' || strlen (words[2]) > 60)
+        answer = g_strdup ("error name: from 1 to 60 letters");
+      else
+        answer = change (engine, config_path, group, "name", words[2], now);
+      g_free (group);
+    }
+
+  g_strfreev (words);
+  g_free (clean);
+  return answer;
+}

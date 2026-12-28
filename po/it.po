@@ -1,0 +1,112 @@
+# The Italian of Manzolo Cooling.
+# An entry for every text marked with _() or N_() in the sources: "meson test
+# translations" tells which are missing, or no longer used.
+msgid ""
+msgstr ""
+"Project-Id-Version: manzolo-cooling\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Quiet"
+msgstr "Silenzioso"
+
+msgid "Balanced"
+msgstr "Bilanciato"
+
+msgid "Performance"
+msgstr "Prestazioni"
+
+msgid "Full speed"
+msgstr "Massimo"
+
+msgid "The regulator does not answer."
+msgstr "Il regolatore non risponde."
+
+msgid "The regulator refused: %s"
+msgstr "Il regolatore ha rifiutato: %s"
+
+msgid "Automatic"
+msgstr "Automatico"
+
+msgid "by hand"
+msgstr "a mano"
+
+msgid "safe speed: a sensor cannot be read"
+msgstr "velocità di sicurezza: una sonda non si legge"
+
+msgid "critical temperature"
+msgstr "temperatura critica"
+
+msgid "%s (pump)"
+msgstr "%s (pompa)"
+
+msgid "not found: is it plugged in?"
+msgstr "non trovata: è collegata?"
+
+msgid "%d rpm"
+msgstr "%d giri/min"
+
+msgid "not plugged in"
+msgstr "non collegata"
+
+msgid "Temperature"
+msgstr "Temperatura"
+
+msgid "Its own fan"
+msgstr "La sua ventola"
+
+msgid "stopped (the card is cool)"
+msgstr "ferma (la scheda è fresca)"
+
+msgid "Power drawn"
+msgstr "Consumo"
+
+msgid "Load"
+msgstr "Carico"
+
+msgid "The card drives its own fan. The fans of the case follow its temperature when a curve looks at it."
+msgstr "La scheda comanda da sé la sua ventola. Le ventole del case seguono la sua temperatura quando una curva la guarda."
+
+msgid "No NVIDIA card answers on this computer."
+msgstr "Nessuna scheda NVIDIA risponde su questo computer."
+
+msgid "30 minutes ago"
+msgstr "30 minuti fa"
+
+msgid "now"
+msgstr "adesso"
+
+msgid "the regulator does not answer"
+msgstr "il regolatore non risponde"
+
+msgid "regulator %s"
+msgstr "regolatore %s"
+
+msgid "How eager the automatic fans are. It stays after a restart."
+msgstr "Quanto sono pronte a salire le ventole in automatico. Resta dopo un riavvio."
+
+msgid "Profile"
+msgstr "Profilo"
+
+msgid "You can look but not change: only root and who is in the group sudo can."
+msgstr "Puoi guardare ma non cambiare: possono farlo solo root e chi è nel gruppo sudo."
+
+msgid "Automatic: the speed follows the temperatures, a little ahead or behind with the profile. "
+"By hand: the speed you choose, never below the minimum of the fan; "
+"at a critical temperature it goes to full speed all the same."
+msgstr "Automatico: la velocità segue le temperature, un po' prima o un po' dopo secondo il profilo. "
+"A mano: la velocità che scegli, mai sotto il minimo della ventola; "
+"a una temperatura critica va comunque al massimo."
+
+msgid "Fans and pump"
+msgstr "Ventole e pompa"
+
+msgid "Temperatures"
+msgstr "Temperature"
+
+msgid "The regulator does not answer.\n\nIt is the service that drives the fans, with or without this window:\n\n"
+"sudo systemctl enable --now manzolo-cooling\njournalctl -u manzolo-cooling -n 20"
+msgstr "Il regolatore non risponde.\n\nÈ il servizio che comanda le ventole, con o senza questa finestra:\n\n"
+"sudo systemctl enable --now manzolo-cooling\njournalctl -u manzolo-cooling -n 20"

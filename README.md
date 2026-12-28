@@ -1,19 +1,25 @@
 # Manzolo Cooling
 
-A regulator for the fans and the pump of a desktop PC, and (in the making)
-a panel to see and drive them. C, GLib, GTK3 for the panel; Linux only.
+A regulator for the fans and the pump of a desktop PC, and a panel to see
+and drive them. C, GLib, GTK3 for the panel; Linux only.
 
 Two programs:
 
 - `manzolo-coolingd`, the regulator: a service that runs as root from boot,
   reads the temperatures and gives each fan its speed, with or without the
   panel open;
-- `manzolo-cooling`, the panel (not written yet).
+- `manzolo-cooling`, the panel: fans and pump (automatic or by hand, the
+  profile), the temperatures with the last half hour, the NVIDIA cards. It
+  talks to the regulator on a socket; what is changed there is written in
+  the configuration file, and is still there after a restart. Anyone can
+  look; root and who is in the group `sudo` can change.
 
 ## What the regulator does
 
-- It finds what the machine has through the sensors of the kernel
-  (`/sys/class/hwmon`): `manzolo-coolingd --list`.
+- It finds what the machine has, one module for each kind of hardware: the
+  sensors of the kernel (`/sys/class/hwmon`, where a Corsair Commander Pro
+  and the chips of the board are) and the NVIDIA cards (through the library
+  of the driver, when there is one): `manzolo-coolingd --list`.
 - A **curve** says which sensors to look at (the hottest one counts) and
   which speed goes with which temperature. A **channel** is a fan or a pump:
   automatic on one or more curves (the one that asks for more counts), or
@@ -46,8 +52,9 @@ A file that is wrong is refused and the configuration of before stays.
 ## Build, test, install
 
 ```sh
-sudo apt install build-essential meson ninja-build libglib2.0-dev
-make test                         # no hardware and no root needed
+sudo apt install build-essential meson ninja-build libgtk-3-dev
+make test                         # no hardware and no root needed; the window
+                                  # too, on a display nobody sees (libgtk-3-bin)
 make run                          # the regulator saying what it would do, writing nothing
 make build && sudo meson install -C build --no-rebuild
 sudo systemctl enable --now manzolo-cooling

@@ -18,6 +18,9 @@ typedef struct
   int (*handle) (unsigned int, void **);
   int (*device_name) (void *, char *, unsigned int);
   int (*temperature) (void *, int, unsigned int *);
+  int (*fan) (void *, unsigned int *);
+  int (*power) (void *, unsigned int *);
+  int (*load) (void *, unsigned int *);
 } Nvml;
 
 static Nvml nvml;
@@ -51,6 +54,9 @@ nvml_open (const gchar *name)
   nvml.handle = dlsym (nvml.library, "nvmlDeviceGetHandleByIndex_v2");
   nvml.device_name = dlsym (nvml.library, "nvmlDeviceGetName");
   nvml.temperature = dlsym (nvml.library, "nvmlDeviceGetTemperature");
+  nvml.fan = dlsym (nvml.library, "nvmlDeviceGetFanSpeed");
+  nvml.power = dlsym (nvml.library, "nvmlDeviceGetPowerUsage");
+  nvml.load = dlsym (nvml.library, "nvmlDeviceGetUtilizationRates");
   if (nvml.init == NULL || nvml.count == NULL || nvml.handle == NULL || nvml.temperature == NULL
       || nvml.init () != 0)
     {
@@ -102,4 +108,18 @@ mc_nvidia_scan (McInventory *inventory, const gchar *library)
       sensor->data = device;
       g_ptr_array_add (inventory->sensors, sensor);
     }
+}
+
+gboolean
+mc_nvidia_details (const McSensor *sensor, gint *fan, gdouble *watts, gint *load)
+{
+  unsigned int value = 0, both[2] = { 0, 0 };
+
+  if (sensor->read != read_temperature || nvml.library == NULL || nvml.broken)
+    return FALSE;
+  *fan = nvml.fan != NULL && nvml.fan (sensor->data, &value) == 0 ? (gint) value : -1;
+  *watts = nvml.power != NULL && nvml.power (sensor->data, &value) == 0 ? value / 1000.0 : -1;
+  /* the answer is two numbers: how busy the card is, and its memory */
+  *load = nvml.load != NULL && nvml.load (sensor->data, both) == 0 ? (gint) both[0] : -1;
+  return TRUE;
 }

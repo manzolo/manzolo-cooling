@@ -16,7 +16,37 @@ typedef struct
   gint     enable_before;   /* who drove before us, -1: nobody to give back to */
   gboolean missing;         /* said once, not at every tick */
   gboolean refused;
+  gchar   *why;             /* what decided the speed, for who asks */
 } State;
+
+/* What a curve saw at the last tick, and in the last half hour. */
+typedef struct
+{
+  gint     duty;            /* -1: none of its sensors could be read */
+  gdouble  hottest;
+  gboolean critical;
+  GArray  *history;         /* McSample */
+} Seen;
+
+#define HISTORY_SECONDS 1800
+
+static void
+state_free (gpointer data)
+{
+  State *state = data;
+
+  g_free (state->why);
+  g_free (state);
+}
+
+static void
+seen_free (gpointer data)
+{
+  Seen *seen = data;
+
+  g_array_free (seen->history, TRUE);
+  g_free (seen);
+}
 
 struct _McEngine
 {
@@ -27,6 +57,7 @@ struct _McEngine
   gboolean     stale;        /* something was not found: look again */
   GHashTable  *states;       /* channel id -> State */
   GHashTable  *blind;        /* names of the curves that see no sensor */
+  GHashTable  *seen;         /* curve name -> Seen */
 };
 
 static State *
@@ -54,7 +85,8 @@ mc_engine_new (McConfig *config, const gchar *hwmon_root, gboolean dry)
   engine->hwmon_root = g_strdup (hwmon_root);
   engine->dry = dry;
   engine->stale = TRUE;
-  engine->states = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+  engine->states = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, state_free);
+  engine->seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, seen_free);
   engine->blind = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   return engine;
 }
@@ -68,6 +100,7 @@ mc_engine_free (McEngine *engine)
   mc_inventory_free (engine->inventory);
   g_hash_table_destroy (engine->states);
   g_hash_table_destroy (engine->blind);
+  g_hash_table_destroy (engine->seen);
   g_free (engine->hwmon_root);
   g_free (engine);
 }
@@ -181,6 +214,7 @@ tick_channel (McEngine *engine, const McChannel *channel, gint64 now)
     fan = NULL;
   if (fan == NULL)
     {
+      g_clear_pointer (&state->why, g_free);
       if (!state->missing)
         mc_log ("%s (%s): not found, waiting for it", channel->name, channel->id);
       state->missing = TRUE;
@@ -198,17 +232,17 @@ tick_channel (McEngine *engine, const McChannel *channel, gint64 now)
   /* the curves are looked at by hand too: a critical temperature wins */
   for (i = 0; channel->curves[i] != NULL; i++)
     {
-      const McCurve *curve = mc_config_curve (config, channel->curves[i]);
-      gdouble hottest;
-      gint duty = curve_duty (engine, curve, &hottest, &critical);
+      const Seen *seen = g_hash_table_lookup (engine->seen, channel->curves[i]);
 
-      if (duty < 0)
+      if (seen->critical)
+        critical = TRUE;
+      if (seen->duty < 0)
         blind = TRUE;
-      else if (duty > target)
+      else if (seen->duty > target)
         {
-          target = duty;
+          target = seen->duty;
           g_free (why);
-          why = g_strdup_printf ("%s %.0f°C", curve->name, hottest);
+          why = g_strdup_printf ("%s %.0f°C", channel->curves[i], seen->hottest);
         }
     }
 
@@ -301,7 +335,8 @@ tick_channel (McEngine *engine, const McChannel *channel, gint64 now)
             }
         }
     }
-  g_free (why);
+  g_free (state->why);
+  state->why = why;
 }
 
 void
@@ -310,8 +345,55 @@ mc_engine_tick (McEngine *engine, gint64 now)
   guint i;
 
   look_again (engine);
+  /* each curve looks once, whoever follows it */
+  for (i = 0; i < engine->config->curves->len; i++)
+    {
+      const McCurve *curve = engine->config->curves->pdata[i];
+      Seen *seen = g_hash_table_lookup (engine->seen, curve->name);
+
+      if (seen == NULL)
+        {
+          seen = g_new0 (Seen, 1);
+          seen->history = g_array_new (FALSE, FALSE, sizeof (McSample));
+          g_hash_table_insert (engine->seen, g_strdup (curve->name), seen);
+        }
+      seen->critical = FALSE;
+      seen->duty = curve_duty (engine, curve, &seen->hottest, &seen->critical);
+      if (seen->duty >= 0)
+        {
+          McSample sample = { now, (gfloat) seen->hottest };
+
+          g_array_append_val (seen->history, sample);
+        }
+      while (seen->history->len > 0
+             && g_array_index (seen->history, McSample, 0).at < now - HISTORY_SECONDS)
+        g_array_remove_index (seen->history, 0);
+    }
   for (i = 0; i < engine->config->channels->len; i++)
     tick_channel (engine, engine->config->channels->pdata[i], now);
+}
+
+McInventory *
+mc_engine_inventory (McEngine *engine)
+{
+  look_again (engine);
+  return engine->inventory;
+}
+
+const gchar *
+mc_engine_why (McEngine *engine, const gchar *channel_id)
+{
+  State *state = g_hash_table_lookup (engine->states, channel_id);
+
+  return state != NULL ? state->why : NULL;
+}
+
+const GArray *
+mc_engine_history (McEngine *engine, const gchar *curve_name)
+{
+  Seen *seen = g_hash_table_lookup (engine->seen, curve_name);
+
+  return seen != NULL ? seen->history : NULL;
 }
 
 /* The safe speed, and the fan back to who drove it. */

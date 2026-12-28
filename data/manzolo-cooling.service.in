@@ -13,6 +13,7 @@ ExecStopPost=@SBINDIR@/manzolo-coolingd --failsafe
 Restart=on-failure
 RestartSec=5
 WatchdogSec=60
+RuntimeDirectory=manzolo-cooling
 ProtectHome=true
 PrivateTmp=true
 NoNewPrivileges=true
