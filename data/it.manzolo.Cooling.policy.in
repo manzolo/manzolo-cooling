@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Manzolo</vendor>
+  <action id="it.manzolo.Cooling.setup">
+    <description>Turn the fan regulator on or off, load a sensor module</description>
+    <description xml:lang="it">Accendere o spegnere il regolatore delle ventole, caricare un modulo dei sensori</description>
+    <message>Turning the fan regulator on or off, or loading a sensor module, takes the rights of the administrator</message>
+    <message xml:lang="it">Per accendere o spegnere il regolatore delle ventole, o caricare un modulo dei sensori, servono i diritti di amministratore</message>
+    <icon_name>it.manzolo.Cooling</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@SBINDIR@/manzolo-coolingd</annotate>
+  </action>
+</policyconfig>

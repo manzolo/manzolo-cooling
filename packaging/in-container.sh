@@ -54,6 +54,7 @@ Architecture: $arch
 Maintainer: Manzolo <manzolo@libero.it>
 Installed-Size: $(du -sk --exclude=DEBIAN "$pkg" | cut -f1)
 Depends: $depends
+Recommends: pkexec | policykit-1
 Section: utils
 Priority: optional
 Homepage: https://github.com/manzolo/manzolo-cooling

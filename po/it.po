@@ -200,46 +200,14 @@ msgstr "I dischi sulle porte SATA (%s) dicono la loro temperatura solo attravers
 msgid "SATA disks without a temperature"
 msgstr "Dischi SATA senza temperatura"
 
-msgid "They appear among the temperatures within half a minute. "
-"To go back: sudo modprobe -r drivetemp; sudo rm /etc/modules-load.d/drivetemp.conf"
-msgstr "Compaiono fra le temperature entro mezzo minuto. "
-"Per tornare indietro: sudo modprobe -r drivetemp; sudo rm /etc/modules-load.d/drivetemp.conf"
-
-msgid "The fan connectors of the motherboard (%s) are not shown by the kernel. "
-"On most desktop boards they belong to a chip that the module nct6775 knows "
-"(it87 on many Gigabyte boards)."
-msgstr "I connettori delle ventole della scheda madre (%s) non sono mostrati dal kernel. "
-"Su quasi tutte le schede da tavolo appartengono a un chip che il modulo nct6775 conosce "
-"(it87 su molte schede Gigabyte)."
-
 msgid "The fans of the motherboard are not visible"
 msgstr "Le ventole della scheda madre non si vedono"
-
-msgid "If the kernel answers that the resource is busy, the BIOS keeps that chip for itself: leave it so. "
-"Loading the module changes nothing by itself: the BIOS keeps driving those fans until you add them "
-"to the configuration. To go back: sudo modprobe -r nct6775"
-msgstr "Se il kernel risponde che la risorsa è occupata, il BIOS tiene quel chip per sé: lascialo così. "
-"Caricare il modulo da solo non cambia niente: il BIOS continua a comandare quelle ventole finché non le aggiungi "
-"alla configurazione. Per tornare indietro: sudo modprobe -r nct6775"
-
-msgid "These can be driven and are not in the configuration:"
-msgstr "Queste si possono comandare e non sono nella configurazione:"
 
 msgid "driven by the BIOS"
 msgstr "comandata dal BIOS"
 
 msgid "Fans the regulator leaves alone"
 msgstr "Ventole che il regolatore non tocca"
-
-msgid "That command writes a section [channel …] for each of them: copy the ones you want into "
-"/etc/manzolo-cooling.conf, then: sudo systemctl reload manzolo-cooling. "
-"A fan the BIOS drives is given back to it when the regulator stops."
-msgstr "Quel comando scrive una sezione [channel …] per ciascuna: copia quelle che vuoi in "
-"/etc/manzolo-cooling.conf, poi: sudo systemctl reload manzolo-cooling. "
-"Una ventola comandata dal BIOS gli viene restituita quando il regolatore si ferma."
-
-msgid "Everything the regulator found on this computer is in use."
-msgstr "Tutto quello che il regolatore ha trovato su questo computer è in uso."
 
 msgid "Other hardware"
 msgstr "Altro hardware"
@@ -253,26 +221,127 @@ msgstr "Banco %d"
 msgid "The regulator is off"
 msgstr "Il regolatore è spento"
 
-msgid "The fans are driven by whoever drove them before: the BIOS, or the controller by itself. "
-"The regulator of this program can take them, on a computer where that makes sense. "
-"Look first at what it would do, then start it:"
-msgstr "Le ventole le comanda chi le comandava prima: il BIOS, o il controller da solo. "
-"Il regolatore di questo programma può prenderle, su un computer dove ha senso. "
-"Guarda prima cosa farebbe, poi avvialo:"
-
-msgid "Without that file the regulator does not start. The file written by the second command is a "
-"draft: every channel follows the processor and stays at 30% or more; say which channel is a "
-"pump (pump=true) before starting. To go back: sudo systemctl disable --now manzolo-cooling; "
-"the fans are given back to who drove them."
-msgstr "Senza quel file il regolatore non parte. Il file scritto dal secondo comando è una "
-"bozza: ogni canale segue il processore e resta al 30% o più; indica quale canale è una "
-"pompa (pump=true) prima di avviare. Per tornare indietro: sudo systemctl disable --now manzolo-cooling; "
-"le ventole tornano a chi le comandava."
-
 msgid "regulator off: only looking"
 msgstr "regolatore spento: sola lettura"
 
+msgid "Not done: the password of an administrator was not given."
+msgstr "Non fatto: non è stata data la password di un amministratore."
+
+msgid "It did not work: %s"
+msgstr "Non ha funzionato: %s"
+
+msgid "The password of an administrator cannot be asked for: pkexec is missing (package pkexec, or policykit-1)."
+msgstr "Non si può chiedere la password di un amministratore: manca pkexec (pacchetto pkexec, o policykit-1)."
+
+msgid "Stop driving \"%s\"?"
+msgstr "Smettere di comandare «%s»?"
+
+msgid "The regulator leaves it at the safe speed and gives it back to who drove it before (the BIOS, "
+"or the controller by itself). You can take it again from \"Other hardware\"."
+msgstr "Il regolatore la lascia alla velocità di sicurezza e la restituisce a chi la comandava prima (il BIOS, "
+"o il controller da solo). Puoi riprenderla da «Altro hardware»."
+
+msgid "_Stop driving it"
+msgstr "_Smetti di comandarla"
+
+msgid "It is a _pump: never stopped, never below 30%"
+msgstr "È una _pompa: mai ferma, mai sotto il 30%"
+
+msgid "_Stop driving it…"
+msgstr "_Smetti di comandarla…"
+
+msgid "The same from a terminal"
+msgstr "La stessa cosa da terminale"
+
+msgid "The fans are driven by whoever drove them before: the BIOS, or the controller by itself. "
+"This program can take them and give each its speed from the temperatures."
+msgstr "Le ventole le comanda chi le comandava prima: il BIOS, o il controller da solo. "
+"Questo programma può prenderle e dare a ciascuna la sua velocità in base alle temperature."
+
+msgid "_Turn the regulator on"
+msgstr "_Accendi il regolatore"
+
+msgid "Let this program drive the fans of this computer?"
+msgstr "Lasciare a questo programma il comando delle ventole di questo computer?"
+
+msgid "Every fan that can be driven will follow the temperature of the processor, and none will go "
+"below 30%: that is safe for a pump too. Afterwards, under \"Fans and pump\", say which one "
+"is a pump and give them a name. You can turn the regulator off again from here: the fans "
+"go back to who drove them."
+msgstr "Ogni ventola che si può comandare seguirà la temperatura del processore, e nessuna scenderà "
+"sotto il 30%: va bene anche per una pompa. Dopo, sotto «Ventole e pompa», indica quale "
+"è una pompa e dai loro un nome. Puoi spegnere di nuovo il regolatore da qui: le ventole "
+"tornano a chi le comandava."
+
+msgid "If the regulator was already set up on this computer, its configuration is kept as it is."
+msgstr "Se il regolatore era già stato impostato su questo computer, la sua configurazione resta com'è."
+
+msgid "The regulator is on"
+msgstr "Il regolatore è acceso"
+
+msgid "It drives the fans listed under \"Fans and pump\", with or without this window open, "
+"from the start of the computer."
+msgstr "Comanda le ventole elencate sotto «Ventole e pompa», con o senza questa finestra aperta, "
+"dall'avvio del computer."
+
+msgid "_Turn the regulator off"
+msgstr "_Spegni il regolatore"
+
+msgid "Turn the regulator off?"
+msgstr "Spegnere il regolatore?"
+
+msgid "The fans are left at the safe speed (60%) and given back to who drove them before: the BIOS, "
+"or the controller by itself. The configuration is kept for the next time."
+msgstr "Le ventole restano alla velocità di sicurezza (60%) e tornano a chi le comandava prima: il BIOS, "
+"o il controller da solo. La configurazione resta per la prossima volta."
+
+msgid "These can be driven and are not among its fans. One that is taken follows the first "
+"curve and stays at 30% or more, until you say more under \"Fans and pump\"."
+msgstr "Queste si possono comandare e non sono fra le sue ventole. Una che viene presa segue la prima "
+"curva e resta al 30% o più, finché non dici altro sotto «Ventole e pompa»."
+
+msgid "Let the regulator drive %s"
+msgstr "Fai comandare %s al regolatore"
+
+msgid "A fan the BIOS drives is given back to it when the regulator stops, or when you stop driving it."
+msgstr "Una ventola comandata dal BIOS gli viene restituita quando il regolatore si ferma, o quando smetti di comandarla."
+
+msgid "_Read the temperature of these disks"
+msgstr "_Leggi la temperatura di questi dischi"
+
+msgid "They appear among the temperatures within half a minute, now and at every start."
+msgstr "Compaiono fra le temperature entro mezzo minuto, adesso e a ogni avvio."
+
+msgid "The fan connectors of the motherboard (%s) are not shown by the kernel. "
+"On most desktop boards they belong to a chip that a module of the kernel "
+"knows (%s here)."
+msgstr "I connettori delle ventole della scheda madre (%s) non sono mostrati dal kernel. "
+"Su quasi tutte le schede da tavolo appartengono a un chip che un modulo del kernel "
+"conosce (qui %s)."
+
+msgid "_Look for the fans of the motherboard"
+msgstr "_Cerca le ventole della scheda madre"
+
+msgid "Looking changes nothing: the BIOS keeps driving those fans until you let the regulator take "
+"them. If the answer is that the resource is busy, the BIOS keeps that chip for itself: "
+"leave it so."
+msgstr "Cercare non cambia niente: il BIOS continua a comandare quelle ventole finché non le fai prendere "
+"al regolatore. Se la risposta è che la risorsa è occupata, il BIOS tiene quel chip per sé: "
+"lascialo così."
+
+msgid "Turned on from here"
+msgstr "Acceso da qui"
+
+msgid "Modules of the kernel that this program loads at every start, to read more sensors."
+msgstr "Moduli del kernel che questo programma carica a ogni avvio, per leggere più sensori."
+
+msgid "Stop loading %s"
+msgstr "Smetti di caricare %s"
+
+msgid "A module whose fans the regulator drives is better left loaded: stop driving them first."
+msgstr "Un modulo le cui ventole sono comandate dal regolatore è meglio lasciarlo caricato: prima smetti di comandarle."
+
 msgid "The regulator is off: this window only looks, and the fans are driven by whoever "
-"drove them before. How to turn it on is under \"Other hardware\"."
+"drove them before. You can turn it on under \"Other hardware\"."
 msgstr "Il regolatore è spento: questa finestra guarda soltanto, e le ventole le comanda chi le "
-"comandava prima. Come accenderlo è sotto «Altro hardware»."
+"comandava prima. Puoi accenderlo sotto «Altro hardware»."

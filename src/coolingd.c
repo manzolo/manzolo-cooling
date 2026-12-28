@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "control.h"
+#include "setup.h"
 
 #define DEFAULT_CONFIG "/etc/manzolo-cooling.conf"
 #define DEFAULT_SOCKET "/run/manzolo-cooling/socket"
@@ -281,6 +282,7 @@ main (int argc, char **argv)
   GSocketService *service;
   gboolean want_list = FALSE, want_default = FALSE, want_check = FALSE;
   gboolean want_failsafe = FALSE, want_version = FALSE, dry = FALSE, made_up = FALSE;
+  gboolean want_setup = FALSE;
   GOptionEntry entries[] = {
     { "config", 'c', 0, G_OPTION_ARG_FILENAME, &config_path, "The configuration (default " DEFAULT_CONFIG ")", "FILE" },
     { "hwmon-root", 0, 0, G_OPTION_ARG_FILENAME, &hwmon_root, "Where the sensors are (default /sys/class/hwmon)", "DIR" },
@@ -290,6 +292,8 @@ main (int argc, char **argv)
     { "check", 0, 0, G_OPTION_ARG_NONE, &want_check, "Say whether the configuration is right, and leave", NULL },
     { "dry-run", 'n', 0, G_OPTION_ARG_NONE, &dry, "Say what would be done, write nothing", NULL },
     { "failsafe", 0, 0, G_OPTION_ARG_NONE, &want_failsafe, "Put the fans at the safe speed, and leave", NULL },
+    { "setup", 0, 0, G_OPTION_ARG_NONE, &want_setup,
+      "Do one thing of the system and leave: regulator-on, regulator-off, module-on NAME, module-off NAME", NULL },
     { "version", 0, 0, G_OPTION_ARG_NONE, &want_version, "Show the version, and leave", NULL },
     { NULL }
   };
@@ -311,6 +315,19 @@ main (int argc, char **argv)
     {
       g_print ("manzolo-coolingd %s\n", APP_VERSION);
       return 0;
+    }
+  if (want_setup)
+    {
+      /* what the panel asks an administrator: see setup.h */
+      GString *said = g_string_new (NULL);
+      gint status = mc_setup (argc > 1 ? argv[1] : NULL, argc > 2 ? argv[2] : NULL, hwmon_root, config_path, said);
+
+      if (argc > 3)
+        status = 2;
+      if (said->len > 0)
+        g_printerr ("%s\n", said->str);
+      g_string_free (said, TRUE);
+      return status;
     }
   if (want_list)
     {

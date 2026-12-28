@@ -182,6 +182,43 @@ main (int argc, char **argv)
     g_free (argv[3]);
   }
 
+  /* --- a fan nobody drove is taken, told to be a pump, and left again --- */
+  mc_engine_tick (engine, 2500);     /* the board is looked at again */
+  g_assert_cmpint (fake_get (root, "hwmon7", "pwm3_enable"), ==, 5);
+  ok ("adopt nct6798/pwm3", 3000);
+  g_assert_true (g_file_get_contents (path, &file, NULL, NULL));
+  g_assert_nonnull (strstr (file, "[channel nct6798/pwm3]"));
+  g_clear_pointer (&file, g_free);
+  {
+    McConfig *now_config = mc_config_load (path, NULL);
+    const McChannel *taken = NULL;
+
+    for (guint n = 0; n < now_config->channels->len; n++)
+      if (strcmp (((McChannel *) now_config->channels->pdata[n])->id, "nct6798/pwm3") == 0)
+        taken = now_config->channels->pdata[n];
+    g_assert_nonnull (taken);
+    g_assert_cmpint (taken->min, ==, MC_PUMP_FLOOR);      /* where a pump can live */
+    g_assert_false (taken->pump);
+    g_assert_false (taken->manual);
+    mc_config_free (now_config);
+  }
+  g_assert_cmpint (fake_get (root, "hwmon7", "pwm3_enable"), ==, 1);     /* ours now */
+  g_assert_cmpint (fake_get (root, "hwmon7", "pwm3"), >=, 30 * 255 / 100);
+  ok ("pump nct6798/pwm3 true", 3001);
+  g_assert_true (g_file_get_contents (path, &file, NULL, NULL));
+  g_assert_nonnull (strstr (file, "pump=true"));
+  g_clear_pointer (&file, g_free);
+  refused ("adopt nct6798/pwm3", TRUE);                 /* driven already */
+  refused ("pump nct6798/pwm3 maybe", TRUE);
+  ok ("drop nct6798/pwm3", 3002);
+  g_assert_true (g_file_get_contents (path, &file, NULL, NULL));
+  g_assert_null (strstr (file, "nct6798"));
+  g_clear_pointer (&file, g_free);
+  g_assert_cmpint (fake_get (root, "hwmon7", "pwm3_enable"), ==, 5);     /* back to the BIOS */
+  refused ("drop nct6798/pwm3", TRUE);                  /* not a channel any more */
+  refused ("adopt nct6798/pwm9", TRUE);                 /* no such fan */
+  refused ("adopt nct6798/pwm3", FALSE);                /* who may only look */
+
   /* --- what is refused, the file left as it was. Each is the wrong twin
    *     of a line that was taken above. --- */
   refused ("profile loud", TRUE);

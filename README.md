@@ -30,7 +30,8 @@ restart.
 
 - **Fans and pump**: speed and turns of each; automatic or by hand; a name;
   "which one is it?" (full speed for ten seconds, to tell a fan by ear);
-  the search for the slowest speed at which a fan still turns.
+  the search for the slowest speed at which a fan still turns; "it is a
+  pump"; "stop driving it".
 - **Temperatures**, by kind of thing: processor, graphics card, disks (by
   model), memory, motherboard, fan controller; the last half hour drawn.
 
@@ -41,10 +42,11 @@ restart.
   ![A curve, its points to drag](docs/curves.png)
 - **NVIDIA**: temperature, fan, watts and load of each card, read through
   the library of the driver when there is one.
-- **Other hardware**: what the machine has and is not in use (SATA disks
-  that need the module `drivetemp`, the fan chip of the board, fans nobody
-  drives), with the commands to turn it on and to go back. Nothing is done
-  from there.
+- **Other hardware**: the regulator itself, on and off with a button; what
+  the machine has and is not in use (SATA disks that need the module
+  `drivetemp`, the fan chip of the board, fans nobody drives), each with a
+  button that does what it takes and, for who prefers, the same thing as
+  commands. What takes an administrator asks for the password (pkexec).
 
 The interface is in English and Italian.
 
@@ -92,6 +94,11 @@ is plugged into.
 - Only one regulator at a time: stop `fancontrol`, CoolerControl or a
   script of yours first.
 
+**From the panel**: "Other hardware", "Turn the regulator on". It asks
+first, writes that draft when there is no configuration, and starts the
+service; then mark the pumps under "Fans and pump" (the menu of each fan).
+The same by hand:
+
 ```sh
 manzolo-coolingd --list                                   # what it sees
 manzolo-coolingd --print-config | sudo tee /etc/manzolo-cooling.conf
@@ -113,7 +120,7 @@ An example with a Commander Pro and a water loop is in
 A Debian package (Debian 13, Ubuntu 26.04 and newer), built by `make deb`:
 
 ```sh
-sudo apt install ./manzolo-cooling_0.2.0_amd64.deb
+sudo apt install ./manzolo-cooling_0.3.0_amd64.deb
 ```
 
 The panel is in the menu as "Manzolo Cooling". The package neither enables

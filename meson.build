@@ -1,5 +1,5 @@
 project('manzolo-cooling', 'c',
-  version: '0.2.0',
+  version: '0.3.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -20,6 +20,7 @@ libdl = meson.get_compiler('c').find_library('dl', required: false)
 add_project_arguments(
   '-DAPP_ID="@0@"'.format(app_id),
   '-DAPP_VERSION="@0@"'.format(meson.project_version()),
+  '-DSBINDIR="@0@"'.format(get_option('prefix') / get_option('sbindir')),
   '-Wno-unused-parameter',
   '-Wno-missing-field-initializers',
   language: 'c',
@@ -33,6 +34,7 @@ core = static_library('cooling-core',
   'src/engine.c',
   'src/inventory.c',
   'src/nvidia.c',
+  'src/setup.c',
   dependencies: [glib, libm, libdl],
   include_directories: include_directories('src'),
 )
@@ -88,11 +90,21 @@ configure_file(
   install_dir: get_option('prefix') / 'lib' / 'systemd' / 'system',
 )
 
+# So that pkexec asks for the password with words of ours, when the panel
+# turns the regulator on or off or loads a module.
+configure_file(
+  input: 'data' / app_id + '.policy.in',
+  output: app_id + '.policy',
+  configuration: {'SBINDIR': get_option('prefix') / get_option('sbindir')},
+  install: true,
+  install_dir: get_option('datadir') / 'polkit-1' / 'actions',
+)
+
 # A library that answers as the one of the NVIDIA driver does, with what a
 # file says: the module is tested on machines that have no such card.
 fake_nvml = shared_module('fake-nvml', 'tests/fake-nvml.c', name_prefix: '')
 
-foreach name : ['inventory', 'config', 'engine', 'nvidia', 'control', 'ahead']
+foreach name : ['inventory', 'config', 'engine', 'nvidia', 'control', 'ahead', 'setup']
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
       dependencies: core_dep,

@@ -1,20 +1,25 @@
 /* control.c - the answers of the regulator to the panel. */
 #include "control.h"
+#include "setup.h"
 
 #include <string.h>
 
 gboolean
-mc_config_set (const gchar *path, const gchar *group, const gchar *key,
-               const gchar *value, GError **error)
+mc_config_edit (const gchar *path, const gchar *group, const gchar *const *pairs, GError **error)
 {
   GKeyFile *file = g_key_file_new ();
   gchar *text = NULL;
   McConfig *config;
   gboolean ok = FALSE;
+  guint i;
 
   if (!g_key_file_load_from_file (file, path, G_KEY_FILE_KEEP_COMMENTS, error))
     goto out;
-  g_key_file_set_string (file, group, key, value);
+  if (pairs == NULL || pairs[0] == NULL)
+    g_key_file_remove_group (file, group, NULL);
+  else
+    for (i = 0; pairs[i] != NULL && pairs[i + 1] != NULL; i += 2)
+      g_key_file_set_string (file, group, pairs[i], pairs[i + 1]);
   text = g_key_file_to_data (file, NULL, NULL);
   config = mc_config_parse (text, error);
   if (config == NULL)
@@ -26,6 +31,15 @@ out:
   g_free (text);
   g_key_file_free (file);
   return ok;
+}
+
+gboolean
+mc_config_set (const gchar *path, const gchar *group, const gchar *key,
+               const gchar *value, GError **error)
+{
+  const gchar *pairs[] = { key, value, NULL };
+
+  return mc_config_edit (path, group, pairs, error);
 }
 
 static gchar *
@@ -105,6 +119,25 @@ hints (GKeyFile *file, McInventory *inventory)
       if (*vendor != '\0')
         g_key_file_set_string (file, "hint board", "vendor", vendor);
     }
+
+  /* the modules somebody turned on from the panel, to turn them off there */
+  {
+    GString *on = g_string_new (NULL);
+
+    for (i = 0; mc_setup_modules[i] != NULL; i++)
+      {
+        gchar *file = g_strdup_printf ("manzolo-cooling-%s.conf", mc_setup_modules[i]);
+        gchar *path = g_build_filename (mc_etc (), "modules-load.d", file, NULL);
+
+        if (g_file_test (path, G_FILE_TEST_EXISTS))
+          g_string_append_printf (on, "%s%s", on->len > 0 ? " " : "", mc_setup_modules[i]);
+        g_free (path);
+        g_free (file);
+      }
+    if (on->len > 0)
+      g_key_file_set_string (file, "hint modules", "on", on->str);
+    g_string_free (on, TRUE);
+  }
 
   g_free (vendor);
   g_free (vendor_path);
@@ -252,6 +285,26 @@ history_text (McEngine *engine, gint64 now)
   return text;
 }
 
+/* A whole section of the file changed or taken away, and the regulator on
+ * what the file says now. */
+static gchar *
+change_section (McEngine *engine, const gchar *path, const gchar *group, const gchar *const *pairs, gint64 now)
+{
+  GError *error = NULL;
+  McConfig *config;
+  gchar *answer;
+
+  if (!mc_config_edit (path, group, pairs, &error) || (config = mc_config_load (path, &error)) == NULL)
+    {
+      answer = g_strdup_printf ("error %s", error->message);
+      g_clear_error (&error);
+      return answer;
+    }
+  mc_engine_set_config (engine, config);
+  mc_engine_tick (engine, now);
+  return g_strdup ("ok");
+}
+
 static const McChannel *
 channel_of (McEngine *engine, const gchar *id)
 {
@@ -339,7 +392,8 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
   else if (count == 0 || (strcmp (words[0], "profile") != 0 && strcmp (words[0], "mode") != 0
                           && strcmp (words[0], "manual") != 0 && strcmp (words[0], "name") != 0
                           && strcmp (words[0], "points") != 0 && strcmp (words[0], "identify") != 0
-                          && strcmp (words[0], "calibrate") != 0))
+                          && strcmp (words[0], "calibrate") != 0 && strcmp (words[0], "pump") != 0
+                          && strcmp (words[0], "adopt") != 0 && strcmp (words[0], "drop") != 0))
     answer = g_strdup ("error not a command");
   else if (!may_write)
     answer = g_strdup ("error you may look, not change: only root and who is in the group sudo can");
@@ -384,6 +438,39 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
       else
         answer = g_strdup ("error not for a pump, nor for a fan that does not tell how fast it turns");
     }
+  else if (count == 2 && strcmp (words[0], "adopt") == 0)
+    {
+      const McConfig *config = mc_engine_config (engine);
+      McFan *fan = mc_inventory_fan (mc_engine_inventory (engine), words[1]);
+
+      if (fan == NULL || channel_of (engine, words[1]) != NULL)
+        answer = g_strdup ("error no such fan, or it is driven already");
+      else if (config->curves->len == 0)
+        answer = g_strdup ("error there is no curve for it to follow");
+      else
+        {
+          /* as in the draft: where a pump can live, until somebody says what it is */
+          const gchar *pairs[] = { "name", fan->label != NULL ? fan->label : fan->id, "mode", "auto",
+                                   "curves", ((McCurve *) config->curves->pdata[0])->name,
+                                   "min", G_STRINGIFY (MC_PUMP_FLOOR), "pump", "false", NULL };
+          gchar *group = g_strconcat ("channel ", words[1], NULL);
+
+          answer = change_section (engine, config_path, group, pairs, now);
+          g_free (group);
+        }
+    }
+  else if (count == 2 && strcmp (words[0], "drop") == 0)
+    {
+      if (channel_of (engine, words[1]) == NULL)
+        answer = g_strdup ("error no such channel");
+      else
+        {
+          gchar *group = g_strconcat ("channel ", words[1], NULL);
+
+          answer = change_section (engine, config_path, group, NULL, now);
+          g_free (group);
+        }
+    }
   else if (count != 3 || channel_of (engine, words[1]) == NULL)
     answer = g_strdup ("error no such channel");
   else
@@ -400,6 +487,13 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
         }
       else if (strcmp (words[0], "manual") == 0)
         answer = change (engine, config_path, group, "manual", words[2], now);
+      else if (strcmp (words[0], "pump") == 0)
+        {
+          if (strcmp (words[2], "true") != 0 && strcmp (words[2], "false") != 0)
+            answer = g_strdup ("error pump: true or false");
+          else
+            answer = change (engine, config_path, group, "pump", words[2], now);
+        }
       else if (*words[2] == '\0' || strlen (words[2]) > 60)
         answer = g_strdup ("error name: from 1 to 60 letters");
       else

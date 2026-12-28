@@ -16,7 +16,7 @@ typedef struct
   Panel     *panel;
   gchar     *id;
   GtkWidget *row, *name, *detail, *rpm, *level, *percent, *toggle, *scale, *calibrate;
-  GtkWidget *automatic, *menu;
+  GtkWidget *automatic, *menu, *pump_item, *drop_item;
   gchar     *shown_name;
   GtkWidget *picture;
   gboolean   pump;
@@ -31,8 +31,12 @@ struct _Panel
   GtkWidget *fans_note;
   GtkWidget *watching;     /* said when there is no regulator and the window only looks */
   gboolean   only_looking;
+  GtkWidget *cards[8];     /* of each kind of thing, its card */
+  GHashTable *bars;        /* sensor id -> the little bar beside its temperature */
+  guint      columns;      /* how many the cards are laid in, with the width there is */
   GtkWidget *hottest[8];   /* of each kind of thing, the label with its hottest sensor */
   gchar     *more_key;
+  gboolean   working;       /* something asked to the administrator is being done */
   McClient  *client;
   GHashTable *rows;      /* channel id -> Row */
   GHashTable *values;    /* sensor id -> the label with its temperature */
@@ -311,6 +315,99 @@ tell (Panel *panel, const gchar *line)
   refresh (panel);
 }
 
+/* ---- asking first, and what takes an administrator ---- */
+
+static gboolean
+confirm (Panel *panel, const gchar *question, const gchar *detail, const gchar *yes)
+{
+  GtkWidget *dialog = gtk_message_dialog_new (GTK_WINDOW (panel->window), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION,
+                                              GTK_BUTTONS_NONE, "%s", question);
+  gboolean answer;
+
+  gtk_widget_set_name (dialog, "confirm");
+  if (detail != NULL)
+    gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog), "%s", detail);
+  gtk_dialog_add_buttons (GTK_DIALOG (dialog), _("_Cancel"), GTK_RESPONSE_CANCEL, yes, GTK_RESPONSE_ACCEPT, NULL);
+  gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
+  answer = gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_ACCEPT;
+  gtk_widget_destroy (dialog);
+  return answer;
+}
+
+static void
+on_setup_done (GObject *source, GAsyncResult *result, gpointer data)
+{
+  Panel *panel = data;
+  GSubprocess *process = G_SUBPROCESS (source);
+  gchar *errors = NULL;
+
+  g_subprocess_communicate_utf8_finish (process, result, NULL, &errors, NULL);
+  panel->working = FALSE;
+  g_clear_pointer (&panel->more_key, g_free);
+  if (g_subprocess_get_if_exited (process) && g_subprocess_get_exit_status (process) == 0)
+    say (panel, NULL);
+  else if (g_subprocess_get_if_exited (process) && g_subprocess_get_exit_status (process) == 126)
+    say (panel, NULL);   /* the person closed the box of the password */
+  else if (g_subprocess_get_if_exited (process) && g_subprocess_get_exit_status (process) == 127)
+    say (panel, _("Not done: the password of an administrator was not given."));
+  else
+    {
+      gchar *text = g_strdup_printf (_("It did not work: %s"),
+                                     errors != NULL && *g_strstrip (errors) != '\0' ? errors : "?");
+
+      say (panel, text);
+      g_free (text);
+    }
+  g_free (errors);
+  refresh (panel);
+}
+
+/* One of the things of setup.h, through pkexec: it asks for the password
+ * by itself. MANZOLO_COOLING_SETUP_COMMAND, for the tests, is the command
+ * that takes the place of "pkexec manzolo-coolingd". */
+static void
+setup (Panel *panel, const gchar *action, const gchar *argument)
+{
+  const gchar *told = g_getenv ("MANZOLO_COOLING_SETUP_COMMAND");
+  GPtrArray *argv = g_ptr_array_new_with_free_func (g_free);
+  gchar **words = NULL;
+  GSubprocess *process;
+  GError *error = NULL;
+  guint i;
+
+  if (panel->working)
+    return;
+  if (told != NULL && g_shell_parse_argv (told, NULL, &words, NULL))
+    for (i = 0; words[i] != NULL; i++)
+      g_ptr_array_add (argv, g_strdup (words[i]));
+  else
+    {
+      g_ptr_array_add (argv, g_strdup ("pkexec"));
+      g_ptr_array_add (argv, g_strdup (SBINDIR "/manzolo-coolingd"));
+    }
+  g_strfreev (words);
+  g_ptr_array_add (argv, g_strdup ("--setup"));
+  g_ptr_array_add (argv, g_strdup (action));
+  if (argument != NULL)
+    g_ptr_array_add (argv, g_strdup (argument));
+  g_ptr_array_add (argv, NULL);
+
+  process = g_subprocess_newv ((const gchar *const *) argv->pdata,
+                               G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_PIPE, &error);
+  g_ptr_array_free (argv, TRUE);
+  if (process == NULL)
+    {
+      say (panel, _("The password of an administrator cannot be asked for: pkexec is missing (package pkexec, or policykit-1)."));
+      g_clear_error (&error);
+      return;
+    }
+  panel->working = TRUE;
+  g_clear_pointer (&panel->more_key, g_free);
+  g_subprocess_communicate_utf8_async (process, NULL, NULL, on_setup_done, panel);
+  g_object_unref (process);
+  refresh (panel);
+}
+
 /* ---- a row of the fans ---- */
 
 static void
@@ -429,6 +526,38 @@ on_calibrate (GtkMenuItem *item, gpointer data)
   gtk_widget_destroy (dialog);
 }
 
+static void
+on_pump (GtkCheckMenuItem *item, gpointer data)
+{
+  Row *row = data;
+  gchar *line;
+
+  if (row->panel->updating)
+    return;
+  line = g_strdup_printf ("pump %s %s", row->id, gtk_check_menu_item_get_active (item) ? "true" : "false");
+  tell (row->panel, line);
+  g_free (line);
+}
+
+static void
+on_drop (GtkMenuItem *item, gpointer data)
+{
+  Row *row = data;
+  gchar *question = g_strdup_printf (_("Stop driving \"%s\"?"), row->shown_name != NULL ? row->shown_name : row->id);
+
+  if (confirm (row->panel, question,
+               _("The regulator leaves it at the safe speed and gives it back to who drove it before (the BIOS, "
+                 "or the controller by itself). You can take it again from \"Other hardware\"."),
+               _("_Stop driving it")))
+    {
+      gchar *line = g_strconcat ("drop ", row->id, NULL);
+
+      tell (row->panel, line);
+      g_free (line);
+    }
+  g_free (question);
+}
+
 static GtkWidget *
 row_menu (Row *row)
 {
@@ -446,6 +575,13 @@ row_menu (Row *row)
   row->calibrate = gtk_menu_item_new_with_mnemonic (_("_Look for its slowest speed…"));
   g_signal_connect (row->calibrate, "activate", G_CALLBACK (on_calibrate), row);
   gtk_menu_shell_append (GTK_MENU_SHELL (menu), row->calibrate);
+  gtk_menu_shell_append (GTK_MENU_SHELL (menu), gtk_separator_menu_item_new ());
+  row->pump_item = gtk_check_menu_item_new_with_mnemonic (_("It is a _pump: never stopped, never below 30%"));
+  g_signal_connect (row->pump_item, "toggled", G_CALLBACK (on_pump), row);
+  gtk_menu_shell_append (GTK_MENU_SHELL (menu), row->pump_item);
+  row->drop_item = gtk_menu_item_new_with_mnemonic (_("_Stop driving it…"));
+  g_signal_connect (row->drop_item, "activate", G_CALLBACK (on_drop), row);
+  gtk_menu_shell_append (GTK_MENU_SHELL (menu), row->drop_item);
   gtk_widget_show_all (menu);
   gtk_menu_button_set_popup (GTK_MENU_BUTTON (button), menu);
   return button;
@@ -653,6 +789,9 @@ row_fill (Row *row, GKeyFile *status, const gchar *group)
       gtk_range_set_value (GTK_RANGE (row->scale),
                            manual ? g_key_file_get_integer (status, group, "manual", NULL) : MAX (duty, min));
     }
+  gtk_check_menu_item_set_active (GTK_CHECK_MENU_ITEM (row->pump_item), pump);
+  gtk_widget_set_sensitive (row->pump_item, row->panel->may_write);
+  gtk_widget_set_sensitive (row->drop_item, row->panel->may_write);
   gtk_widget_set_sensitive (row->toggle, row->panel->may_write);
   gtk_widget_set_sensitive (row->scale, row->panel->may_write && manual);
 
@@ -733,87 +872,186 @@ degrees (GKeyFile *status, const gchar *group)
   return shown;
 }
 
-/* The temperatures, a card for each kind of thing. A probe that is not
- * plugged in is left out. */
+/* From which temperature a thing is warm, and from which it is too hot:
+ * what is usual for that kind of thing, not what its maker promises. */
+static void
+limits_of (const gchar *id, gdouble *warm, gdouble *hot)
+{
+  switch (kind_of (id))
+    {
+    case KIND_CPU:        *warm = 70; *hot = 85; break;
+    case KIND_GPU:        *warm = 75; *hot = 88; break;
+    case KIND_DISK:
+      if (g_str_has_prefix (id, "nvme"))
+        { *warm = 60; *hot = 75; }
+      else
+        { *warm = 45; *hot = 55; }
+      break;
+    case KIND_MEMORY:     *warm = 55; *hot = 70; break;
+    case KIND_BOARD:      *warm = 65; *hot = 85; break;
+    case KIND_CONTROLLER: *warm = 45; *hot = 55; break;
+    default:              *warm = 60; *hot = 80; break;
+    }
+}
+
+/* 0 as it should be, 1 warm, 2 too hot. */
+static gint
+heat_of (const gchar *id, gdouble celsius)
+{
+  gdouble warm, hot;
+
+  limits_of (id, &warm, &hot);
+  return celsius >= hot ? 2 : celsius >= warm ? 1 : 0;
+}
+
+static const gchar *const heat_colours[] = { NULL, "#e5a50a", "#ed333b" };
+static const gdouble heat_rgb[][3] = { { 0.38, 0.63, 0.92 }, { 0.90, 0.65, 0.04 }, { 0.93, 0.20, 0.23 } };
+
+static gboolean
+on_draw_bar (GtkWidget *widget, cairo_t *cr, gpointer data)
+{
+  gdouble width = gtk_widget_get_allocated_width (widget), height = gtk_widget_get_allocated_height (widget);
+  gdouble celsius = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (widget), "tenths")) / 10.0;
+  const gchar *id = g_object_get_data (G_OBJECT (widget), "id");
+  gdouble warm, hot, part, y = (height - 6) / 2;
+  gint heat = heat_of (id, celsius);
+  GdkRGBA ink;
+
+  limits_of (id, &warm, &hot);
+  /* full a little after "too hot", empty at the temperature of a room */
+  part = CLAMP ((celsius - 20) / (hot + 10 - 20), 0.04, 1);
+  gtk_style_context_get_color (gtk_widget_get_style_context (widget), GTK_STATE_FLAG_NORMAL, &ink);
+  cairo_set_source_rgba (cr, ink.red, ink.green, ink.blue, 0.13);
+  rounded (cr, 0, y, width, 6, 3);
+  cairo_fill (cr);
+  cairo_set_source_rgba (cr, heat_rgb[heat][0], heat_rgb[heat][1], heat_rgb[heat][2], heat == 0 ? 0.75 : 1);
+  rounded (cr, 0, y, MAX (6, width * part), 6, 3);
+  cairo_fill (cr);
+  return FALSE;
+}
+
+/* The card of one kind of thing, with its sensors: NULL when it has none. */
+static GtkWidget *
+card_new (Panel *panel, GKeyFile *status, gchar **groups, guint kind, guint *lines)
+{
+  GtkWidget *card = NULL, *rows = NULL;
+  gint line = 0;
+  guint i;
+
+  for (i = 0; groups[i] != NULL; i++)
+    {
+      const gchar *id = groups[i] + strlen ("sensor ");
+      gchar *label, *device, *text;
+      GtkWidget *name, *value, *bar;
+
+      if (kind_of (id) != kind || !g_key_file_has_key (status, groups[i], "celsius", NULL))
+        continue;
+      if (card == NULL)
+        {
+          GtkWidget *head = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12), *title = gtk_label_new (NULL);
+          gchar *markup = g_markup_printf_escaped ("<span size=\"large\" weight=\"bold\">%s</span>", _(kind_names[kind]));
+          gchar *name_of_card = g_strdup_printf ("card-%u", kind);
+
+          card = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
+          gtk_widget_set_name (card, name_of_card);
+          g_free (name_of_card);
+          gtk_style_context_add_class (gtk_widget_get_style_context (card), "mc-card");
+          gtk_label_set_markup (GTK_LABEL (title), markup);
+          g_free (markup);
+          gtk_label_set_xalign (GTK_LABEL (title), 0);
+          gtk_label_set_ellipsize (GTK_LABEL (title), PANGO_ELLIPSIZE_END);
+          panel->hottest[kind] = gtk_label_new (NULL);
+          gtk_box_pack_start (GTK_BOX (head), picture_of (kind, 40), FALSE, FALSE, 0);
+          gtk_box_pack_start (GTK_BOX (head), title, TRUE, TRUE, 0);
+          gtk_box_pack_end (GTK_BOX (head), panel->hottest[kind], FALSE, FALSE, 0);
+          gtk_box_pack_start (GTK_BOX (card), head, FALSE, FALSE, 0);
+          rows = gtk_grid_new ();
+          gtk_grid_set_column_spacing (GTK_GRID (rows), 12);
+          gtk_grid_set_row_spacing (GTK_GRID (rows), 5);
+          gtk_box_pack_start (GTK_BOX (card), rows, FALSE, FALSE, 0);
+        }
+      label = g_key_file_get_string (status, groups[i], "label", NULL);
+      device = g_key_file_get_string (status, groups[i], "device", NULL);
+      if (device != NULL && label != NULL && *label != '\0')
+        text = g_strdup_printf ("%s · %s", device, label);
+      else if (device != NULL)
+        text = g_strdup (device);
+      else if (label != NULL && *label != '\0')
+        text = g_strdup (label);
+      else if (kind == KIND_MEMORY)
+        text = g_strdup_printf (_("Module %d"), line + 1);
+      else
+        text = g_strdup (id);
+      name = gtk_label_new (text);
+      gtk_label_set_xalign (GTK_LABEL (name), 0);
+      gtk_label_set_ellipsize (GTK_LABEL (name), PANGO_ELLIPSIZE_END);
+      gtk_widget_set_hexpand (name, TRUE);
+      gtk_widget_set_tooltip_text (name, id);
+      bar = gtk_drawing_area_new ();
+      gtk_widget_set_size_request (bar, 70, 10);
+      gtk_widget_set_valign (bar, GTK_ALIGN_CENTER);
+      g_object_set_data_full (G_OBJECT (bar), "id", g_strdup (id), g_free);
+      g_signal_connect (bar, "draw", G_CALLBACK (on_draw_bar), NULL);
+      value = gtk_label_new (NULL);
+      gtk_label_set_xalign (GTK_LABEL (value), 1);
+      gtk_label_set_width_chars (GTK_LABEL (value), 8);
+      gtk_grid_attach (GTK_GRID (rows), name, 0, line, 1, 1);
+      gtk_grid_attach (GTK_GRID (rows), bar, 1, line, 1, 1);
+      gtk_grid_attach (GTK_GRID (rows), value, 2, line++, 1, 1);
+      g_hash_table_insert (panel->values, g_strdup (id), value);
+      g_hash_table_insert (panel->bars, g_strdup (id), bar);
+      g_free (text);
+      g_free (device);
+      g_free (label);
+    }
+  *lines = line;
+  return card;
+}
+
+/* The temperatures, a card for each kind of thing, laid in columns each
+ * under the shortest. A probe that is not plugged in is left out. What is
+ * warm is amber, what is too hot is red: the card says it too. */
 static void
 fill_sensors (Panel *panel, GKeyFile *status)
 {
   gchar **groups = groups_of (status, "sensor ");
   GString *key = g_string_new (NULL);
   gdouble hottest[G_N_ELEMENTS (kind_names)];
+  gint worst[G_N_ELEMENTS (kind_names)];
   guint i, kind;
 
+  g_string_append_printf (key, "%u|", panel->columns);
   for (i = 0; groups[i] != NULL; i++)
     if (g_key_file_has_key (status, groups[i], "celsius", NULL))
       g_string_append_printf (key, "%s|", groups[i]);
 
   if (g_strcmp0 (key->str, panel->values_key) != 0)
     {
+      GtkWidget *columns[3];
+      guint height[3] = { 0, 0, 0 }, count = CLAMP (panel->columns, 1, 3);
+
       g_hash_table_remove_all (panel->values);
+      g_hash_table_remove_all (panel->bars);
       empty (panel->sensors);
+      for (i = 0; i < count; i++)
+        {
+          columns[i] = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
+          gtk_box_pack_start (GTK_BOX (panel->sensors), columns[i], TRUE, TRUE, 0);
+        }
       for (kind = 0; kind < G_N_ELEMENTS (kind_names); kind++)
         {
-          GtkWidget *card = NULL, *rows = NULL;
-          gint line = 0;
+          guint lines = 0, shortest = 0;
 
           panel->hottest[kind] = NULL;
-          for (i = 0; groups[i] != NULL; i++)
-            {
-              const gchar *id = groups[i] + strlen ("sensor ");
-              gchar *label, *device, *text;
-              GtkWidget *name, *value;
-
-              if (kind_of (id) != kind || !g_key_file_has_key (status, groups[i], "celsius", NULL))
-                continue;
-              if (card == NULL)
-                {
-                  GtkWidget *head = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10), *title = gtk_label_new (NULL);
-                  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
-                  gchar *markup = g_markup_printf_escaped ("<b>%s</b>", _(kind_names[kind]));
-
-                  card = gtk_frame_new (NULL);
-                  gtk_widget_set_valign (card, GTK_ALIGN_START);
-                  g_object_set (box, "margin", 12, NULL);
-                  gtk_label_set_markup (GTK_LABEL (title), markup);
-                  g_free (markup);
-                  gtk_label_set_xalign (GTK_LABEL (title), 0);
-                  panel->hottest[kind] = gtk_label_new (NULL);
-                  gtk_box_pack_start (GTK_BOX (head), picture_of (kind, 40), FALSE, FALSE, 0);
-                  gtk_box_pack_start (GTK_BOX (head), title, TRUE, TRUE, 0);
-                  gtk_box_pack_end (GTK_BOX (head), panel->hottest[kind], FALSE, FALSE, 0);
-                  gtk_box_pack_start (GTK_BOX (box), head, FALSE, FALSE, 0);
-                  rows = gtk_grid_new ();
-                  gtk_grid_set_column_spacing (GTK_GRID (rows), 16);
-                  gtk_grid_set_row_spacing (GTK_GRID (rows), 3);
-                  gtk_box_pack_start (GTK_BOX (box), rows, FALSE, FALSE, 0);
-                  gtk_container_add (GTK_CONTAINER (card), box);
-                  gtk_container_add (GTK_CONTAINER (panel->sensors), card);
-                }
-              label = g_key_file_get_string (status, groups[i], "label", NULL);
-              device = g_key_file_get_string (status, groups[i], "device", NULL);
-              if (device != NULL && label != NULL && *label != '\0')
-                text = g_strdup_printf ("%s · %s", device, label);
-              else if (device != NULL)
-                text = g_strdup (device);
-              else if (label != NULL && *label != '\0')
-                text = g_strdup (label);
-              else if (kind == KIND_MEMORY)
-                text = g_strdup_printf (_("Module %d"), line + 1);
-              else
-                text = g_strdup (id);
-              name = dim_label (text);
-              gtk_label_set_ellipsize (GTK_LABEL (name), PANGO_ELLIPSIZE_END);
-              gtk_widget_set_hexpand (name, TRUE);
-              gtk_widget_set_tooltip_text (name, id);
-              value = gtk_label_new (NULL);
-              gtk_label_set_xalign (GTK_LABEL (value), 1);
-              gtk_grid_attach (GTK_GRID (rows), name, 0, line, 1, 1);
-              gtk_grid_attach (GTK_GRID (rows), value, 1, line++, 1, 1);
-              g_hash_table_insert (panel->values, g_strdup (id), value);
-              g_free (text);
-              g_free (device);
-              g_free (label);
-            }
+          panel->cards[kind] = card_new (panel, status, groups, kind, &lines);
+          if (panel->cards[kind] == NULL)
+            continue;
+          for (i = 1; i < count; i++)
+            if (height[i] < height[shortest])
+              shortest = i;
+          /* a card is its head, worth three lines, and its lines */
+          height[shortest] += lines + 3;
+          gtk_box_pack_start (GTK_BOX (columns[shortest]), panel->cards[kind], FALSE, FALSE, 0);
         }
       gtk_widget_show_all (panel->sensors);
       g_free (panel->values_key);
@@ -821,46 +1059,139 @@ fill_sensors (Panel *panel, GKeyFile *status)
     }
 
   for (kind = 0; kind < G_N_ELEMENTS (kind_names); kind++)
-    hottest[kind] = -1000;
+    {
+      hottest[kind] = -1000;
+      worst[kind] = 0;
+    }
   for (i = 0; groups[i] != NULL; i++)
     {
       const gchar *id = groups[i] + strlen ("sensor ");
-      GtkWidget *value = g_hash_table_lookup (panel->values, id);
-      gchar *number = g_key_file_get_string (status, groups[i], "celsius", NULL), *text;
+      GtkWidget *value = g_hash_table_lookup (panel->values, id), *bar = g_hash_table_lookup (panel->bars, id);
+      gchar *number = g_key_file_get_string (status, groups[i], "celsius", NULL);
 
       if (value != NULL && number != NULL)
         {
-          text = degrees (status, groups[i]);
-          gtk_label_set_text (GTK_LABEL (value), text);
-          g_free (text);
-          hottest[kind_of (id)] = MAX (hottest[kind_of (id)], g_ascii_strtod (number, NULL));
+          gdouble celsius = g_ascii_strtod (number, NULL);
+          gint heat = heat_of (id, celsius);
+          gchar *markup = heat == 0 ? g_strdup_printf ("%.1f °C", celsius)
+                                    : g_strdup_printf ("<span foreground=\"%s\" weight=\"bold\">%.1f °C</span>",
+                                                       heat_colours[heat], celsius);
+
+          gtk_label_set_markup (GTK_LABEL (value), markup);
+          g_free (markup);
+          g_object_set_data (G_OBJECT (bar), "tenths", GINT_TO_POINTER ((gint) (celsius * 10)));
+          gtk_widget_queue_draw (bar);
+          kind = kind_of (id);
+          hottest[kind] = MAX (hottest[kind], celsius);
+          worst[kind] = MAX (worst[kind], heat);
         }
       g_free (number);
     }
   for (kind = 0; kind < G_N_ELEMENTS (kind_names); kind++)
     if (panel->hottest[kind] != NULL && hottest[kind] > -1000)
       {
-        gchar *markup = g_strdup_printf ("<span size=\"x-large\" weight=\"bold\">%.0f °C</span>", hottest[kind]);
+        GtkStyleContext *style = gtk_widget_get_style_context (panel->cards[kind]);
+        gchar *markup = worst[kind] == 0
+          ? g_strdup_printf ("<span size=\"xx-large\" weight=\"bold\">%.0f °C</span>", hottest[kind])
+          : g_strdup_printf ("<span size=\"xx-large\" weight=\"bold\" foreground=\"%s\">%.0f °C</span>",
+                             heat_colours[worst[kind]], hottest[kind]);
 
         gtk_label_set_markup (GTK_LABEL (panel->hottest[kind]), markup);
         g_free (markup);
+        /* the card itself tells, from far away */
+        if (worst[kind] == 1) gtk_style_context_add_class (style, "warm"); else gtk_style_context_remove_class (style, "warm");
+        if (worst[kind] == 2) gtk_style_context_add_class (style, "hot"); else gtk_style_context_remove_class (style, "hot");
       }
   g_string_free (key, TRUE);
   g_strfreev (groups);
 }
 
-/* ---- what else the machine has ---- */
+/* The cards are laid again when the window gets wide or narrow enough for
+ * one column more or less. */
+static gboolean
+on_relay (gpointer data)
+{
+  refresh (data);
+  return G_SOURCE_REMOVE;
+}
 
 static void
-more_entry (Panel *panel, Kind kind, const gchar *title, const gchar *text, const gchar *commands, const gchar *after)
+on_sensors_width (GtkWidget *widget, GdkRectangle *allocation, gpointer data)
 {
-  GtkWidget *frame = gtk_frame_new (NULL), *across = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6), *label;
-  gchar *markup = g_markup_printf_escaped ("<b>%s</b>", title);
+  Panel *panel = data;
+  guint columns = allocation->width >= 1000 ? 3 : allocation->width >= 620 ? 2 : 1;
 
-  g_object_set (across, "margin", 12, NULL);
-  gtk_box_pack_start (GTK_BOX (across), picture_of (kind, 40), FALSE, FALSE, 0);
-  gtk_widget_set_valign (gtk_container_get_children (GTK_CONTAINER (across))->data, GTK_ALIGN_START);
+  if (columns != panel->columns)
+    {
+      panel->columns = columns;
+      g_idle_add (on_relay, panel);
+    }
+}
+
+/* ---- what else the machine has ---- */
+
+/* A button of that page: what it does is written on it, as a line for the
+ * regulator ("line"), or as a thing for an administrator ("action", with
+ * its "argument"); "question" and "detail" are asked first. */
+static void
+on_more_button (GtkButton *button, gpointer data)
+{
+  Panel *panel = data;
+  const gchar *line = g_object_get_data (G_OBJECT (button), "line");
+  const gchar *action = g_object_get_data (G_OBJECT (button), "action");
+  const gchar *question = g_object_get_data (G_OBJECT (button), "question");
+  gchar *argument = g_strdup (g_object_get_data (G_OBJECT (button), "argument"));
+  gchar *mine = g_strdup (line), *what = g_strdup (action);
+
+  /* the page may be made again, and the button with it, while we ask */
+  if (question == NULL
+      || confirm (panel, question, g_object_get_data (G_OBJECT (button), "detail"), gtk_button_get_label (button)))
+    {
+      if (mine != NULL)
+        {
+          g_clear_pointer (&panel->more_key, g_free);
+          tell (panel, mine);
+        }
+      else
+        setup (panel, what, argument);
+    }
+  g_free (argument);
+  g_free (mine);
+  g_free (what);
+}
+
+static GtkWidget *
+more_button (Panel *panel, GtkWidget *box, const gchar *name, const gchar *label)
+{
+  GtkWidget *button = gtk_button_new_with_mnemonic (label);
+
+  gtk_widget_set_name (button, name);
+  gtk_widget_set_halign (button, GTK_ALIGN_START);
+  gtk_widget_set_sensitive (button, !panel->working);
+  g_object_set (button, "margin-top", 4, NULL);
+  g_signal_connect (button, "clicked", G_CALLBACK (on_more_button), panel);
+  gtk_box_pack_start (GTK_BOX (box), button, FALSE, FALSE, 0);
+  return button;
+}
+
+static void
+button_set (GtkWidget *button, const gchar *key, const gchar *value)
+{
+  g_object_set_data_full (G_OBJECT (button), key, g_strdup (value), g_free);
+}
+
+/* One thing of that page: a drawing, a title, what it is. The box where
+ * its buttons and its small print go is given back. */
+static GtkWidget *
+more_entry (Panel *panel, Kind kind, const gchar *title, const gchar *text)
+{
+  GtkWidget *frame = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0), *across = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6), *label, *picture = picture_of (kind, 40);
+  gchar *markup = g_markup_printf_escaped ("<span size=\"large\" weight=\"bold\">%s</span>", title);
+
+  gtk_style_context_add_class (gtk_widget_get_style_context (frame), "mc-card");
+  gtk_widget_set_valign (picture, GTK_ALIGN_START);
+  gtk_box_pack_start (GTK_BOX (across), picture, FALSE, FALSE, 0);
   label = gtk_label_new (NULL);
   gtk_label_set_markup (GTK_LABEL (label), markup);
   g_free (markup);
@@ -870,10 +1201,31 @@ more_entry (Panel *panel, Kind kind, const gchar *title, const gchar *text, cons
   gtk_label_set_xalign (GTK_LABEL (label), 0);
   gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
   gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (across), box, TRUE, TRUE, 0);
+  gtk_container_add (GTK_CONTAINER (frame), across);
+  gtk_box_pack_start (GTK_BOX (panel->more), frame, FALSE, FALSE, 0);
+  return box;
+}
+
+/* The small print under the buttons: what happens, and the same thing as
+ * commands for who prefers a terminal. */
+static void
+more_note (GtkWidget *box, const gchar *note, const gchar *commands)
+{
+  GtkWidget *label;
+
+  if (note != NULL)
+    {
+      label = dim_label (note);
+      gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
+      gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
+    }
   if (commands != NULL)
     {
+      GtkWidget *expander = gtk_expander_new (_("The same from a terminal"));
       PangoAttrList *mono = pango_attr_list_new ();
 
+      gtk_style_context_add_class (gtk_widget_get_style_context (expander), "dim-label");
       label = gtk_label_new (commands);
       pango_attr_list_insert (mono, pango_attr_family_new ("monospace"));
       gtk_label_set_attributes (GTK_LABEL (label), mono);
@@ -882,102 +1234,163 @@ more_entry (Panel *panel, Kind kind, const gchar *title, const gchar *text, cons
       gtk_label_set_selectable (GTK_LABEL (label), TRUE);
       /* to be copied with the mouse, not to be found all selected */
       gtk_widget_set_can_focus (label, FALSE);
-      g_object_set (label, "margin-top", 4, "margin-bottom", 4, NULL);
-      gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
+      g_object_set (label, "margin-top", 4, "margin-start", 12, NULL);
+      gtk_container_add (GTK_CONTAINER (expander), label);
+      gtk_box_pack_start (GTK_BOX (box), expander, FALSE, FALSE, 0);
     }
-  if (after != NULL)
-    {
-      label = dim_label (after);
-      gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
-      gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
-    }
-  gtk_box_pack_start (GTK_BOX (across), box, TRUE, TRUE, 0);
-  gtk_container_add (GTK_CONTAINER (frame), across);
-  gtk_box_pack_start (GTK_BOX (panel->more), frame, FALSE, FALSE, 0);
 }
 
-/* What is there and is not used: what it is, why, and how to turn it on.
- * Nothing is done from here. */
+/* What is there and is not used, and the regulator itself: what each is,
+ * and a button that does what it takes. */
 static void
 fill_more (Panel *panel, GKeyFile *status)
 {
   gchar **fans = groups_of (status, panel->only_looking ? "no such group " : "fan ");
   gchar *disks = g_key_file_get_string (status, "hint drivetemp", "disks", NULL);
   gchar *vendor = g_key_file_get_string (status, "hint board", "vendor", NULL);
+  gchar *modules = g_key_file_get_string (status, "hint modules", "on", NULL);
   gchar *listed = g_strjoinv ("|", fans);
-  gchar *key = g_strconcat (disks != NULL ? disks : "", "#", vendor != NULL ? vendor : "", "#", listed,
-                            panel->only_looking ? "#looking" : "", NULL);
+  gchar *key = g_strconcat (disks != NULL ? disks : "", "#", vendor != NULL ? vendor : "", "#", listed, "#",
+                            modules != NULL ? modules : "", panel->only_looking ? "#looking" : "",
+                            panel->working ? "#working" : "", panel->may_write ? "#may" : "", NULL);
+  GtkWidget *box, *button;
   guint i;
 
   if (g_strcmp0 (key, panel->more_key) != 0)
     {
       empty (panel->more);
+
+      /* the regulator itself */
+      if (panel->only_looking)
+        {
+          box = more_entry (panel, KIND_CONTROLLER, _("The regulator is off"),
+                            _("The fans are driven by whoever drove them before: the BIOS, or the controller by itself. "
+                              "This program can take them and give each its speed from the temperatures."));
+          button = more_button (panel, box, "more-regulator-on", _("_Turn the regulator on"));
+          button_set (button, "action", "regulator-on");
+          button_set (button, "question", _("Let this program drive the fans of this computer?"));
+          button_set (button, "detail",
+                      _("Every fan that can be driven will follow the temperature of the processor, and none will go "
+                        "below 30%: that is safe for a pump too. Afterwards, under \"Fans and pump\", say which one "
+                        "is a pump and give them a name. You can turn the regulator off again from here: the fans "
+                        "go back to who drove them."));
+          more_note (box, _("If the regulator was already set up on this computer, its configuration is kept as it is."),
+                     "manzolo-coolingd --print-config | sudo tee /etc/manzolo-cooling.conf\n"
+                     "sudo systemctl enable --now manzolo-cooling");
+        }
+      else
+        {
+          box = more_entry (panel, KIND_CONTROLLER, _("The regulator is on"),
+                            _("It drives the fans listed under \"Fans and pump\", with or without this window open, "
+                              "from the start of the computer."));
+          button = more_button (panel, box, "more-regulator-off", _("_Turn the regulator off"));
+          button_set (button, "action", "regulator-off");
+          button_set (button, "question", _("Turn the regulator off?"));
+          button_set (button, "detail",
+                      _("The fans are left at the safe speed (60%) and given back to who drove them before: the BIOS, "
+                        "or the controller by itself. The configuration is kept for the next time."));
+          more_note (box, NULL, "sudo systemctl disable --now manzolo-cooling");
+        }
+
+      /* fans it could drive */
+      if (fans[0] != NULL)
+        {
+          box = more_entry (panel, KIND_CONTROLLER, _("Fans the regulator leaves alone"),
+                            _("These can be driven and are not among its fans. One that is taken follows the first "
+                              "curve and stays at 30% or more, until you say more under \"Fans and pump\"."));
+          for (i = 0; fans[i] != NULL; i++)
+            {
+              const gchar *id = fans[i] + strlen ("fan ");
+              GString *text = g_string_new (NULL);
+              gchar *name = g_strconcat ("more-adopt-", id, NULL), *line = g_strconcat ("adopt ", id, NULL);
+
+              g_string_append_printf (text, _("Let the regulator drive %s"), id);
+              if (g_key_file_has_key (status, fans[i], "rpm", NULL))
+                {
+                  g_string_append (text, " (");
+                  g_string_append_printf (text, _("%d rpm"), g_key_file_get_integer (status, fans[i], "rpm", NULL));
+                  if (g_key_file_get_boolean (status, fans[i], "firmware", NULL))
+                    g_string_append_printf (text, ", %s", _("driven by the BIOS"));
+                  g_string_append (text, ")");
+                }
+              button = more_button (panel, box, name, text->str);
+              gtk_button_set_use_underline (GTK_BUTTON (button), FALSE);
+              gtk_widget_set_sensitive (button, panel->may_write && !panel->working);
+              button_set (button, "line", line);
+              g_string_free (text, TRUE);
+              g_free (name);
+              g_free (line);
+            }
+          more_note (box, _("A fan the BIOS drives is given back to it when the regulator stops, or when you stop driving it."), NULL);
+        }
+
+      /* disks nobody reads */
       if (disks != NULL)
         {
           gchar *text = g_strdup_printf (_("The disks on the SATA ports (%s) tell their temperature only through a module "
                                            "of the kernel that is not loaded. It only reads: nothing is written on the disks."), disks);
 
-          more_entry (panel, KIND_DISK, _("SATA disks without a temperature"), text,
-                      "sudo modprobe drivetemp\necho drivetemp | sudo tee /etc/modules-load.d/drivetemp.conf",
-                      _("They appear among the temperatures within half a minute. "
-                        "To go back: sudo modprobe -r drivetemp; sudo rm /etc/modules-load.d/drivetemp.conf"));
+          box = more_entry (panel, KIND_DISK, _("SATA disks without a temperature"), text);
+          button = more_button (panel, box, "more-module-on-drivetemp", _("_Read the temperature of these disks"));
+          button_set (button, "action", "module-on");
+          button_set (button, "argument", "drivetemp");
+          more_note (box, _("They appear among the temperatures within half a minute, now and at every start."),
+                     "sudo modprobe drivetemp\necho drivetemp | sudo tee /etc/modules-load.d/manzolo-cooling-drivetemp.conf");
           g_free (text);
         }
+
+      /* the fan chip of the board */
       if (vendor != NULL)
         {
+          gchar *lower = g_ascii_strdown (vendor, -1);
+          const gchar *module = strstr (lower, "gigabyte") != NULL ? "it87" : "nct6775";
           gchar *text = g_strdup_printf (_("The fan connectors of the motherboard (%s) are not shown by the kernel. "
-                                           "On most desktop boards they belong to a chip that the module nct6775 knows "
-                                           "(it87 on many Gigabyte boards)."), vendor);
+                                           "On most desktop boards they belong to a chip that a module of the kernel "
+                                           "knows (%s here)."), vendor, module);
+          gchar *commands = g_strdup_printf ("sudo modprobe %s", module);
 
-          more_entry (panel, KIND_BOARD, _("The fans of the motherboard are not visible"), text,
-                      "sudo modprobe nct6775",
-                      _("If the kernel answers that the resource is busy, the BIOS keeps that chip for itself: leave it so. "
-                        "Loading the module changes nothing by itself: the BIOS keeps driving those fans until you add them "
-                        "to the configuration. To go back: sudo modprobe -r nct6775"));
+          box = more_entry (panel, KIND_BOARD, _("The fans of the motherboard are not visible"), text);
+          button = more_button (panel, box, "more-module-on-board", _("_Look for the fans of the motherboard"));
+          button_set (button, "action", "module-on");
+          button_set (button, "argument", module);
+          more_note (box, _("Looking changes nothing: the BIOS keeps driving those fans until you let the regulator take "
+                            "them. If the answer is that the resource is busy, the BIOS keeps that chip for itself: "
+                            "leave it so."), commands);
+          g_free (commands);
           g_free (text);
+          g_free (lower);
         }
-      if (fans[0] != NULL)
-        {
-          GString *text = g_string_new (_("These can be driven and are not in the configuration:"));
 
-          for (i = 0; fans[i] != NULL; i++)
+      /* what was turned on from here */
+      if (modules != NULL)
+        {
+          gchar **names = g_strsplit (modules, " ", -1);
+
+          box = more_entry (panel, KIND_OTHER, _("Turned on from here"),
+                            _("Modules of the kernel that this program loads at every start, to read more sensors."));
+          for (i = 0; names[i] != NULL; i++)
             {
-              g_string_append_printf (text, "\n  %s", fans[i] + strlen ("fan "));
-              if (g_key_file_has_key (status, fans[i], "rpm", NULL))
-                {
-                  g_string_append (text, ", ");
-                  g_string_append_printf (text, _("%d rpm"), g_key_file_get_integer (status, fans[i], "rpm", NULL));
-                }
-              if (g_key_file_get_boolean (status, fans[i], "firmware", NULL))
-                g_string_append_printf (text, ", %s", _("driven by the BIOS"));
+              gchar *name = g_strconcat ("more-module-off-", names[i], NULL);
+              gchar *label = g_strdup_printf (_("Stop loading %s"), names[i]);
+
+              button = more_button (panel, box, name, label);
+              gtk_button_set_use_underline (GTK_BUTTON (button), FALSE);
+              button_set (button, "action", "module-off");
+              button_set (button, "argument", names[i]);
+              g_free (label);
+              g_free (name);
             }
-          more_entry (panel, KIND_CONTROLLER, _("Fans the regulator leaves alone"), text->str,
-                      "manzolo-coolingd --print-config",
-                      _("That command writes a section [channel …] for each of them: copy the ones you want into "
-                        "/etc/manzolo-cooling.conf, then: sudo systemctl reload manzolo-cooling. "
-                        "A fan the BIOS drives is given back to it when the regulator stops."));
-          g_string_free (text, TRUE);
+          more_note (box, _("A module whose fans the regulator drives is better left loaded: stop driving them first."), NULL);
+          g_strfreev (names);
         }
-      if (panel->only_looking)
-        more_entry (panel, KIND_CONTROLLER, _("The regulator is off"),
-                    _("The fans are driven by whoever drove them before: the BIOS, or the controller by itself. "
-                      "The regulator of this program can take them, on a computer where that makes sense. "
-                      "Look first at what it would do, then start it:"),
-                    "manzolo-coolingd --list\nmanzolo-coolingd --print-config | sudo tee /etc/manzolo-cooling.conf\n"
-                    "sudoedit /etc/manzolo-cooling.conf\nsudo systemctl enable --now manzolo-cooling",
-                    _("Without that file the regulator does not start. The file written by the second command is a "
-                      "draft: every channel follows the processor and stays at 30% or more; say which channel is a "
-                      "pump (pump=true) before starting. To go back: sudo systemctl disable --now manzolo-cooling; "
-                      "the fans are given back to who drove them."));
-      else if (disks == NULL && vendor == NULL && fans[0] == NULL)
-        gtk_box_pack_start (GTK_BOX (panel->more),
-                            dim_label (_("Everything the regulator found on this computer is in use.")), FALSE, FALSE, 0);
+
       gtk_widget_show_all (panel->more);
       g_free (panel->more_key);
       panel->more_key = g_strdup (key);
     }
   g_free (key);
   g_free (listed);
+  g_free (modules);
   g_free (vendor);
   g_free (disks);
   g_strfreev (fans);
@@ -1640,6 +2053,7 @@ on_destroy (GtkWidget *window, gpointer data)
     g_source_remove (panel->said_source);
   g_hash_table_destroy (panel->rows);
   g_hash_table_destroy (panel->values);
+  g_hash_table_destroy (panel->bars);
   g_clear_pointer (&panel->history, g_key_file_free);
   g_clear_pointer (&panel->status, g_key_file_free);
   g_array_free (panel->points, TRUE);
@@ -1670,6 +2084,20 @@ mc_panel_new (GtkApplication *app)
   guint i;
 
   panel->client = mc_client_new (NULL);
+  {
+    /* the cards: a soft box that works on a light and on a dark theme, with
+     * an edge that turns amber and red with what is inside */
+    GtkCssProvider *css = gtk_css_provider_new ();
+
+    gtk_css_provider_load_from_data (css,
+        ".mc-card { border-radius: 12px; border: 1px solid alpha(@theme_fg_color, 0.14);"
+        "           background-color: alpha(@theme_fg_color, 0.045); padding: 14px; }"
+        ".mc-card.warm { border-color: alpha(#e5a50a, 0.9); background-color: alpha(#e5a50a, 0.07); }"
+        ".mc-card.hot { border-color: #ed333b; background-color: alpha(#ed333b, 0.12); }", -1, NULL);
+    gtk_style_context_add_provider_for_screen (gdk_screen_get_default (), GTK_STYLE_PROVIDER (css),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref (css);
+  }
   panel->rows = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, row_free);
   panel->values = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   panel->points = g_array_new (FALSE, FALSE, sizeof (Dot));
@@ -1707,7 +2135,7 @@ mc_panel_new (GtkApplication *app)
   gtk_widget_set_no_show_all (panel->read_only, TRUE);
   gtk_box_pack_start (GTK_BOX (page), panel->read_only, FALSE, FALSE, 0);
   panel->watching = dim_label (_("The regulator is off: this window only looks, and the fans are driven by whoever "
-                                 "drove them before. How to turn it on is under \"Other hardware\"."));
+                                 "drove them before. You can turn it on under \"Other hardware\"."));
   gtk_widget_set_name (panel->watching, "watching");
   gtk_label_set_line_wrap (GTK_LABEL (panel->watching), TRUE);
   g_object_set (panel->watching, "margin", 12, NULL);
@@ -1732,16 +2160,14 @@ mc_panel_new (GtkApplication *app)
   gtk_widget_set_size_request (panel->chart, -1, 190);
   g_signal_connect (panel->chart, "draw", G_CALLBACK (on_draw_chart), panel);
   gtk_box_pack_start (GTK_BOX (page), panel->chart, FALSE, FALSE, 0);
-  panel->sensors = gtk_flow_box_new ();
+  panel->sensors = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
   gtk_widget_set_name (panel->sensors, "sensors");
-  gtk_flow_box_set_selection_mode (GTK_FLOW_BOX (panel->sensors), GTK_SELECTION_NONE);
-  gtk_flow_box_set_min_children_per_line (GTK_FLOW_BOX (panel->sensors), 2);
-  gtk_flow_box_set_max_children_per_line (GTK_FLOW_BOX (panel->sensors), 3);
-  gtk_flow_box_set_homogeneous (GTK_FLOW_BOX (panel->sensors), TRUE);
-  gtk_flow_box_set_column_spacing (GTK_FLOW_BOX (panel->sensors), 8);
-  gtk_flow_box_set_row_spacing (GTK_FLOW_BOX (panel->sensors), 8);
+  gtk_box_set_homogeneous (GTK_BOX (panel->sensors), TRUE);
   gtk_widget_set_valign (panel->sensors, GTK_ALIGN_START);
-  g_object_set (panel->sensors, "margin", 8, NULL);
+  g_object_set (panel->sensors, "margin", 12, NULL);
+  panel->columns = 3;
+  panel->bars = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  g_signal_connect (panel->sensors, "size-allocate", G_CALLBACK (on_sensors_width), panel);
   gtk_box_pack_start (GTK_BOX (page), scrolled (panel->sensors), TRUE, TRUE, 0);
   gtk_stack_add_titled (GTK_STACK (panel->stack), page, "temperatures", _("Temperatures"));
 

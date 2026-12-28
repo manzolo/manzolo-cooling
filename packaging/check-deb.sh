@@ -27,6 +27,8 @@ dpkg -s librsvg2-common >/dev/null 2>&1 ||
 test -f /usr/share/applications/it.manzolo.Cooling.desktop
 test -f /usr/share/icons/hicolor/scalable/apps/it.manzolo.Cooling.svg
 test -f /usr/lib/systemd/system/manzolo-cooling.service
+test -f /usr/share/polkit-1/actions/it.manzolo.Cooling.policy
+grep -q "/usr/sbin/manzolo-coolingd" /usr/share/polkit-1/actions/it.manzolo.Cooling.policy
 test -f /usr/share/doc/manzolo-cooling/copyright
 ls /usr/share/manzolo-cooling/examples/*.conf >/dev/null
 version=$(dpkg-query -W -f='${Version}' manzolo-cooling)

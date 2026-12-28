@@ -222,6 +222,11 @@ on_step (gpointer data)
       /* a card for the disks, one for the controller, one for the processor;
        * the probe that is not plugged in is left out */
       CHECK (children (named ("sensors")) == 3);
+      CHECK (named ("card-0") != NULL && named ("card-2") != NULL && named ("card-5") != NULL);
+      CHECK (named ("card-1") == NULL);     /* no graphics card on this machine */
+      CHECK (gtk_style_context_has_class (gtk_widget_get_style_context (named ("card-2")), "hot"));
+      CHECK (!gtk_style_context_has_class (gtk_widget_get_style_context (named ("card-0")), "hot"));
+      CHECK (!gtk_style_context_has_class (gtk_widget_get_style_context (named ("card-0")), "warm"));
       break;
     case 7:   /* the half hour has been asked by now */
       snapshot ("04-temperatures.png");
@@ -262,23 +267,56 @@ on_step (gpointer data)
         }
       CHECK (!gtk_widget_get_sensitive (named ("curve-apply")));
       break;
-    case 12:  /* the SATA disk nobody reads, and the fan of the board */
-      CHECK (children (named ("more")) == 2);
+    case 12:  /* the regulator, the fan of the board, the SATA disk nobody reads */
+      CHECK (children (named ("more")) == 3);
       snapshot ("08-other-hardware.png");
+      /* a button in the place of two commands: the module of the disks */
+      gtk_button_clicked (GTK_BUTTON (named ("more-module-on-drivetemp")));
+      break;
+    case 13:
+      break;
+    case 14:  /* done as an administrator would: now, and at every start */
+      {
+        gchar *file = g_build_filename (root, "etc", "modules-load.d", "manzolo-cooling-drivetemp.conf", NULL);
+        gchar *log = g_build_filename (root, "commands", NULL), *commands = NULL;
+
+        CHECK (g_file_test (file, G_FILE_TEST_EXISTS));
+        g_file_get_contents (log, &commands, NULL, NULL);
+        CHECK (g_strcmp0 (commands, "modprobe drivetemp\n") == 0);
+        g_free (commands);
+        g_free (log);
+        g_free (file);
+      }
+      /* and the fan of the board, which the BIOS drives, is taken */
+      CHECK (fake_get (root, "hwmon7", "pwm3_enable") == 5);
+      gtk_button_clicked (GTK_BUTTON (named ("more-adopt-nct6798/pwm3")));
+      break;
+    case 15:
+      break;
+    case 16:
+      CHECK (in_file ("[channel nct6798/pwm3]"));
+      CHECK (fake_get (root, "hwmon7", "pwm3_enable") == 1);
+      CHECK (children (named ("fans")) == 4);
+      /* what was turned on from here can be turned off from here */
+      CHECK (named ("more-module-off-drivetemp") != NULL);
+      CHECK (named ("more-regulator-off") != NULL);
+      snapshot ("09-taken.png");
       /* the regulator goes away: the window goes on looking by itself */
       gtk_stack_set_visible_child_name (GTK_STACK (named ("pages")), "fans");
       kill (daemon_pid, SIGTERM);
       break;
-    case 13:
-    case 14:
+    case 17:
+    case 18:
       break;
-    case 15:
+    case 19:
       CHECK (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (named ("outer"))), "content") == 0);
       CHECK (gtk_widget_get_visible (named ("watching")));
       CHECK (!gtk_widget_get_visible (named ("profile")));
       /* the three of the controller and the one of the board, as they are */
       CHECK (children (named ("fans")) == 4);
       CHECK (front () == 60);   /* and the regulator left the fans at the safe speed */
+      CHECK (fake_get (root, "hwmon7", "pwm3_enable") == 5);   /* the one of the board back to the BIOS */
+      CHECK (named ("more-regulator-on") != NULL);
       snapshot ("06-only-looking.png");
       g_application_quit (G_APPLICATION (app));
       return G_SOURCE_REMOVE;
@@ -315,8 +353,21 @@ main (int argc, char **argv)
     }
   out_dir = argv[1];
   root = fake_machine ();
+  /* one disk too hot: its card must say so, the others not */
+  fake_set (root, "hwmon2", "temp10_input", "80000");
   /* what the window looks at by itself when the regulator is gone */
   g_setenv ("MANZOLO_COOLING_HWMON", root, TRUE);
+  /* what takes an administrator is only written down, in a folder of the test */
+  {
+    gchar *etc = g_build_filename (root, "etc", NULL);
+    gchar *command = g_strdup_printf ("%s --hwmon-root %s", daemon, root);
+
+    g_setenv ("MANZOLO_COOLING_SETUP_TEST", root, TRUE);
+    g_setenv ("MANZOLO_COOLING_ETC", etc, TRUE);
+    g_setenv ("MANZOLO_COOLING_SETUP_COMMAND", command, TRUE);
+    g_free (command);
+    g_free (etc);
+  }
   conf = g_build_filename (root, "cooling.conf", NULL);
   socket_path = g_build_filename (root, "socket", NULL);
   g_assert_true (g_file_set_contents (conf,
