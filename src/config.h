@@ -95,6 +95,7 @@ typedef struct
   GPtrArray *curves;
   GPtrArray *channels;
   GPtrArray *lights;    /* of McLight; a light that is not here is left as it is */
+  gboolean memory_lights;   /* look for the lights of the memory on the SMBus: only when somebody asked */
 } McConfig;
 
 /* A pump is never below this, whatever is written. */

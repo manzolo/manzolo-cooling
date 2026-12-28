@@ -135,6 +135,32 @@ fake_machine (void)
                                           "HID_NAME=Corsair Lighting Node PRO\nHID_UNIQ=FAKE01\n", -1, NULL));
       g_assert_true (g_file_set_contents (cpro_file, "DRIVER=corsair-cpro\nHID_ID=0003:00001B1C:00000C10\n"
                                           "HID_NAME=Corsair Commander PRO\nHID_UNIQ=\n", -1, NULL));
+      /* the SMBus of an Intel board with two modules of memory, and a bus that is not one */
+      {
+        gchar *i2c = g_build_filename (sys, "bus", "i2c", "devices", NULL);
+        gchar *bus = g_build_filename (i2c, "i2c-0", NULL), *other_bus = g_build_filename (i2c, "i2c-1", NULL);
+        gchar *said = g_build_filename (bus, "name", NULL), *other_said = g_build_filename (other_bus, "name", NULL);
+        gchar *first = g_build_filename (i2c, "0-0050", NULL), *third = g_build_filename (i2c, "0-0052", NULL);
+        gchar *stray = g_build_filename (i2c, "1-0051", NULL), *file = g_build_filename (dev, "i2c-0", NULL);
+
+        g_assert_cmpint (g_mkdir_with_parents (bus, 0755), ==, 0);
+        g_assert_cmpint (g_mkdir_with_parents (other_bus, 0755), ==, 0);
+        g_assert_cmpint (g_mkdir_with_parents (first, 0755), ==, 0);
+        g_assert_cmpint (g_mkdir_with_parents (third, 0755), ==, 0);
+        g_assert_cmpint (g_mkdir_with_parents (stray, 0755), ==, 0);
+        g_assert_true (g_file_set_contents (said, "SMBus I801 adapter at efa0\n", -1, NULL));
+        g_assert_true (g_file_set_contents (other_said, "NVIDIA i2c adapter 1 at 1:00.0\n", -1, NULL));
+        g_assert_true (g_file_set_contents (file, "", 0, NULL));
+        g_free (file);
+        g_free (stray);
+        g_free (third);
+        g_free (first);
+        g_free (other_said);
+        g_free (said);
+        g_free (other_bus);
+        g_free (bus);
+        g_free (i2c);
+      }
       g_setenv ("MANZOLO_COOLING_DEV", dev, TRUE);
       g_free (cpro_file);
       g_free (lnp_file);

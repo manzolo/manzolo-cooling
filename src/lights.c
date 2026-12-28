@@ -3,7 +3,10 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/i2c.h>
+#include <linux/i2c-dev.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -23,6 +26,176 @@ port_free (gpointer data)
   g_free (port->label);
   g_free (port->node);
   g_free (port);
+}
+
+static gboolean memory_wanted = FALSE;
+/* asked once, and again only when somebody turns the looking off and on:
+ * the bus of the memory is not a place to ask at every look */
+static struct { gboolean known, bus; gchar *node; guint8 modules[4]; guint n_modules; } memory_found;
+
+void
+mc_lights_memory (gboolean wanted)
+{
+  if (wanted != memory_wanted)
+    {
+      memory_found.known = FALSE;
+      g_clear_pointer (&memory_found.node, g_free);
+    }
+  memory_wanted = wanted;
+}
+
+static gboolean
+smbus (gint fd, guint8 read_write, guint8 command, guint32 size, union i2c_smbus_data *data)
+{
+  struct i2c_smbus_ioctl_data args = { read_write, command, size, data };
+
+  return ioctl (fd, I2C_SMBUS, &args) == 0;
+}
+
+/* Is it one of those modules? Two readings, nothing written. A file that
+ * is no device (a test) has a module wherever the tree says there is one. */
+static gboolean
+memory_answers (const gchar *node, guint8 address)
+{
+  union i2c_smbus_data data;
+  struct stat what;
+  gboolean yes = FALSE;
+  gint fd = open (node, O_RDWR | O_CLOEXEC);
+
+  if (fd < 0)
+    return FALSE;
+  if (fstat (fd, &what) == 0 && !S_ISCHR (what.st_mode))
+    yes = TRUE;
+  else if (ioctl (fd, I2C_SLAVE, address) == 0
+           && smbus (fd, I2C_SMBUS_READ, 0x43, I2C_SMBUS_BYTE_DATA, &data) && (data.byte & 0xff) == 0x1c
+           && smbus (fd, I2C_SMBUS_READ, 0x44, I2C_SMBUS_BYTE_DATA, &data) && (data.byte & 0xff) == 0x04)
+    yes = TRUE;
+  close (fd);
+  return yes;
+}
+
+/* The SMBus of an Intel board, and on it only the places beside a module
+ * the kernel already knows (its SPD at 0x50 to 0x53, DDR4): the lights of
+ * that module answer eight places further. Nothing else is asked. */
+static McLightPort *memory_look (const gchar *sys, const gchar *dev, gboolean *bus_there);
+
+static McLightPort *
+memory_scan (const gchar *sys, const gchar *dev, gboolean *bus_there)
+{
+  McLightPort *port;
+
+  if (!memory_found.known)
+    {
+      port = memory_look (sys, dev, &memory_found.bus);
+      memory_found.known = TRUE;
+      memory_found.n_modules = port != NULL ? port->n_modules : 0;
+      if (port != NULL)
+        {
+          memcpy (memory_found.modules, port->modules, sizeof port->modules);
+          memory_found.node = g_strdup (port->node);
+          g_free (port->id);
+          g_free (port->label);
+          g_free (port->node);
+          g_free (port);
+        }
+    }
+  *bus_there = memory_found.bus;
+  if (memory_found.n_modules == 0)
+    return NULL;
+  port = g_new0 (McLightPort, 1);
+  port->id = g_strdup ("corsair-dimm");
+  port->label = g_strdup_printf ("Corsair memory with lights, %u modules", memory_found.n_modules);
+  port->node = g_strdup (memory_found.node);
+  port->channel = -1;
+  port->n_modules = memory_found.n_modules;
+  memcpy (port->modules, memory_found.modules, sizeof port->modules);
+  return port;
+}
+
+static McLightPort *
+memory_look (const gchar *sys, const gchar *dev, gboolean *bus_there)
+{
+  gchar *folder = g_build_filename (sys, "bus", "i2c", "devices", NULL);
+  GDir *dir = g_dir_open (folder, 0, NULL);
+  McLightPort *port = NULL;
+  const gchar *name;
+
+  *bus_there = FALSE;
+  while (port == NULL && dir != NULL && (name = g_dir_read_name (dir)) != NULL)
+    {
+      gchar *path, *said = NULL, *node;
+      guint8 places[4];
+      guint n, spd = 0;
+
+      if (!g_str_has_prefix (name, "i2c-"))
+        continue;
+      path = g_build_filename (folder, name, "name", NULL);
+      if (g_file_get_contents (path, &said, NULL, NULL) && g_str_has_prefix (said, "SMBus I801"))
+        {
+          for (n = 0; n < 4; n++)
+            {
+              gchar *module = g_strdup_printf ("%s-005%u", name + strlen ("i2c-"), n);
+              gchar *there = g_build_filename (folder, module, NULL);
+
+              if (g_file_test (there, G_FILE_TEST_EXISTS))
+                places[spd++] = 0x58 + n;
+              g_free (there);
+              g_free (module);
+            }
+          if (spd > 0)
+            *bus_there = TRUE;
+          node = g_build_filename (dev, name, NULL);
+          if (spd > 0 && memory_wanted)
+            {
+              /* the kernel shows the bus as a file only with this module */
+              if (!g_file_test (node, G_FILE_TEST_EXISTS) && g_getenv ("MANZOLO_COOLING_SYS") == NULL)
+                {
+                  gchar *argv[] = { "modprobe", "i2c-dev", NULL };
+
+                  g_spawn_sync (NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+                                NULL, NULL, NULL, NULL, NULL, NULL);
+                  g_usleep (200000);
+                }
+              port = g_new0 (McLightPort, 1);
+              for (n = 0; n < spd; n++)
+                if (memory_answers (node, places[n]))
+                  port->modules[port->n_modules++] = places[n];
+              if (port->n_modules == 0)
+                g_clear_pointer (&port, g_free);
+              else
+                {
+                  port->id = g_strdup ("corsair-dimm");
+                  port->label = g_strdup_printf ("Corsair memory with lights, %u modules", port->n_modules);
+                  port->node = g_strdup (node);
+                  port->channel = -1;
+                }
+            }
+          g_free (node);
+        }
+      g_free (said);
+      g_free (path);
+    }
+  if (dir != NULL)
+    g_dir_close (dir);
+  g_free (folder);
+  return port;
+}
+
+void
+mc_lights_memory_state (gboolean *bus, guint *modules)
+{
+  const gchar *sys = g_getenv ("MANZOLO_COOLING_SYS") != NULL ? g_getenv ("MANZOLO_COOLING_SYS") : "/sys";
+  const gchar *dev = g_getenv ("MANZOLO_COOLING_DEV") != NULL ? g_getenv ("MANZOLO_COOLING_DEV") : "/dev";
+  McLightPort *port = memory_scan (sys, dev, bus);
+
+  *modules = port != NULL ? port->n_modules : 0;
+  if (port != NULL)
+    {
+      g_free (port->id);
+      g_free (port->label);
+      g_free (port->node);
+      g_free (port);
+    }
 }
 
 static gchar *
@@ -106,6 +279,13 @@ mc_lights_scan (void)
     }
   g_ptr_array_free (names, TRUE);
   g_free (folder);
+  {
+    gboolean bus;
+    McLightPort *memory = memory_scan (sys, dev, &bus);
+
+    if (memory != NULL)
+      g_ptr_array_add (ports, memory);
+  }
   return ports;
 }
 
@@ -146,6 +326,70 @@ send (gint fd, gboolean device, guint8 command, const guint8 *data, gsize length
   return TRUE;
 }
 
+static guint8
+crc8 (const guint8 *data, gsize length)
+{
+  guint8 crc = 0;
+  gsize i;
+  gint bit;
+
+  for (i = 0; i < length; i++)
+    {
+      crc ^= data[i];
+      for (bit = 0; bit < 8; bit++)
+        crc = (crc & 0x80) != 0 ? (guint8) ((crc << 1) ^ 0x07) : (guint8) (crc << 1);
+    }
+  return crc;
+}
+
+/* The memory: one colour for the ten lights of each module, in one write
+ * (register 0x31: ten, the colours, their checksum). "Off" is black. The
+ * brightness is in the colour: the one the module keeps is not known how
+ * to tell. A file that is no device (a test) gets the place and the write. */
+static gboolean
+memory_apply (const McLightPort *port, const McLight *light, GError **error)
+{
+  guint8 packet[32] = { 0x0a };
+  struct stat what;
+  gboolean device, ok = TRUE;
+  gint fd = open (port->node, O_RDWR | O_APPEND | O_CLOEXEC);
+  guint n, led;
+
+  if (fd < 0)
+    {
+      g_set_error (error, G_FILE_ERROR, g_file_error_from_errno (errno), "%s: %s", port->node, g_strerror (errno));
+      return FALSE;
+    }
+  device = fstat (fd, &what) == 0 && S_ISCHR (what.st_mode);
+  for (led = 0; led < 10 && light->mode != 0; led++)
+    for (n = 0; n < 3; n++)
+      packet[1 + led * 3 + n] = (guint8) (light->color[n] * light->brightness / 100);
+  packet[31] = crc8 (packet, 31);
+  for (n = 0; ok && n < port->n_modules; n++)
+    {
+      if (device)
+        {
+          union i2c_smbus_data data;
+
+          data.block[0] = sizeof packet;
+          memcpy (data.block + 1, packet, sizeof packet);
+          ok = ioctl (fd, I2C_SLAVE, port->modules[n]) == 0
+               && smbus (fd, I2C_SMBUS_WRITE, 0x31, I2C_SMBUS_BLOCK_DATA, &data);
+        }
+      else
+        {
+          guint8 head[2] = { port->modules[n], 0x31 };
+
+          ok = write (fd, head, sizeof head) == sizeof head && write (fd, packet, sizeof packet) == sizeof packet;
+        }
+      if (!ok)
+        g_set_error (error, G_FILE_ERROR, g_file_error_from_errno (errno), "the module at 0x%02x did not take the colour: %s",
+                     port->modules[n], g_strerror (errno));
+    }
+  close (fd);
+  return ok;
+}
+
 gboolean
 mc_light_apply (const McLightPort *port, const McLight *light, GError **error)
 {
@@ -156,8 +400,11 @@ mc_light_apply (const McLightPort *port, const McLight *light, GError **error)
   guint colours = mode_colours[light->mode], used = 8;
   struct stat what;
   gboolean device, ok;
-  gint fd = open (port->node, O_RDWR | O_APPEND | O_CLOEXEC);
+  gint fd;
 
+  if (port->channel < 0)
+    return memory_apply (port, light, error);
+  fd = open (port->node, O_RDWR | O_APPEND | O_CLOEXEC);
   if (fd < 0)
     {
       g_set_error (error, G_FILE_ERROR, g_file_error_from_errno (errno), "%s: %s", port->node, g_strerror (errno));
@@ -200,6 +447,7 @@ mc_lights_apply_all (const McConfig *config)
   GPtrArray *ports;
   guint i;
 
+  mc_lights_memory (config->memory_lights);
   if (config->lights->len == 0)
     return;
   ports = mc_lights_scan ();
@@ -211,6 +459,8 @@ mc_lights_apply_all (const McConfig *config)
 
       if (light->mode < 0)
         continue;     /* only a name */
+      if (port == NULL && strcmp (light->id, "corsair-dimm") == 0 && !config->memory_lights)
+        continue;     /* not looked for any more */
       if (port == NULL)
         mc_log ("light %s: not found", light->id);
       else if (!mc_light_apply (port, light, &error))

@@ -175,6 +175,8 @@ lights (GKeyFile *file, const McConfig *config)
       gchar *group = g_strconcat ("light ", port->id, NULL);
 
       g_key_file_set_string (file, group, "label", port->label);
+      if (port->channel < 0)
+        g_key_file_set_string (file, group, "kind", "memory");
       g_key_file_set_boolean (file, group, "set", light != NULL && light->mode >= 0);
       if (light != NULL && light->name != NULL)
         g_key_file_set_string (file, group, "name", light->name);
@@ -193,9 +195,22 @@ lights (GKeyFile *file, const McConfig *config)
           g_free (second);
           g_free (first);
         }
+      g_key_file_set_integer (file, group, "leds", light != NULL ? light->leds : 204);
       g_free (group);
     }
   g_ptr_array_free (ports, TRUE);
+  /* the memory: said only where there is a bus it could be asked on */
+  {
+    gboolean bus;
+    guint modules;
+
+    mc_lights_memory_state (&bus, &modules);
+    if (bus)
+      {
+        g_key_file_set_boolean (file, "hint memory", "on", config->memory_lights);
+        g_key_file_set_integer (file, "hint memory", "modules", modules);
+      }
+  }
 }
 
 /* "light ID MODE [#COLOUR [#COLOUR [SPEED [BRIGHTNESS]]]]": written in the file, and
@@ -213,6 +228,8 @@ light_command (McEngine *engine, const gchar *path, const gchar *id, const gchar
     answer = g_strdup ("error no such light");
   else if (count < 1 || count > 5)
     answer = g_strdup ("error light: a mode, then one or two colours, a speed and a brightness");
+  else if (port->channel < 0 && strcmp (said[0], "off") != 0 && strcmp (said[0], "fixed") != 0)
+    answer = g_strdup ("error light: the memory takes one colour (fixed) or none (off)");
   else
     {
       const gchar *pairs[] = { "mode", said[0], "color", count > 1 ? said[1] : "#ffffff",
@@ -258,6 +275,46 @@ light_name_command (McEngine *engine, const gchar *path, const gchar *key, const
       gchar *group = g_strconcat ("light ", id, NULL);
 
       answer = change_section (engine, path, group, pairs, now);
+      g_free (group);
+    }
+  g_ptr_array_free (ports, TRUE);
+  return answer;
+}
+
+/* "light-leds ID COUNT": how many lights the channel has. Written in the
+ * file, and the effect it has is told again with that count: a strip that is
+ * told of more lights than it has may leave some of them deaf. */
+static gchar *
+light_leds_command (McEngine *engine, const gchar *path, const gchar *id, const gchar *count, gint64 now)
+{
+  GPtrArray *ports = mc_lights_scan ();
+  const McLightPort *port = mc_lights_find (ports, id);
+  gchar *end = NULL;
+  gint64 leds = g_ascii_strtoll (count, &end, 10);
+  gchar *answer;
+
+  if (port == NULL)
+    answer = g_strdup ("error no such light");
+  else if (*count == '\0' || *end != '\0' || leds < 1 || leds > 204)
+    answer = g_strdup ("error leds: from 1 to 204");
+  else
+    {
+      const gchar *pairs[] = { "leds", count, NULL };
+      gchar *group = g_strconcat ("light ", id, NULL);
+
+      answer = change_section (engine, path, group, pairs, now);
+      if (strcmp (answer, "ok") == 0)
+        {
+          const McLight *light = light_of (mc_engine_config (engine), id);
+          GError *error = NULL;
+
+          if (light != NULL && light->mode >= 0 && !mc_light_apply (port, light, &error))
+            {
+              g_free (answer);
+              answer = g_strdup_printf ("error %s", error->message);
+              g_clear_error (&error);
+            }
+        }
       g_free (group);
     }
   g_ptr_array_free (ports, TRUE);
@@ -505,6 +562,7 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
   guint count = g_strv_length (words);
   gchar *answer = NULL;
 
+  mc_lights_memory (mc_engine_config (engine)->memory_lights);
   if (count == 1 && strcmp (words[0], "status") == 0)
     answer = status_text (engine, may_write);
   else if (count == 1 && strcmp (words[0], "history") == 0)
@@ -515,7 +573,8 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
                           && strcmp (words[0], "calibrate") != 0 && strcmp (words[0], "pump") != 0
                           && strcmp (words[0], "adopt") != 0 && strcmp (words[0], "drop") != 0
                           && strcmp (words[0], "light") != 0 && strcmp (words[0], "light-name") != 0
-                          && strcmp (words[0], "light-icon") != 0))
+                          && strcmp (words[0], "light-icon") != 0 && strcmp (words[0], "light-leds") != 0
+                          && strcmp (words[0], "memory-lights") != 0))
     answer = g_strdup ("error not a command");
   else if (!may_write)
     answer = g_strdup ("error you may look, not change: only root and who is in the group sudo can");
@@ -564,6 +623,17 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
     answer = light_name_command (engine, config_path, "name", words[1], g_strstrip (words[2]), now);
   else if (count == 3 && strcmp (words[0], "light-icon") == 0)
     answer = light_name_command (engine, config_path, "icon", words[1], g_strstrip (words[2]), now);
+  else if (count == 2 && strcmp (words[0], "memory-lights") == 0
+           && (strcmp (words[1], "on") == 0 || strcmp (words[1], "off") == 0))
+    {
+      /* looking for them or not; a colour is told only when one is chosen */
+      const gchar *pairs[] = { "memory-lights", strcmp (words[1], "on") == 0 ? "true" : "false", NULL };
+
+      answer = change_section (engine, config_path, "daemon", pairs, now);
+      mc_lights_memory (mc_engine_config (engine)->memory_lights);
+    }
+  else if (count == 3 && strcmp (words[0], "light-leds") == 0)
+    answer = light_leds_command (engine, config_path, words[1], g_strstrip (words[2]), now);
   else if (count == 3 && strcmp (words[0], "light") == 0)
     answer = light_command (engine, config_path, words[1], g_strstrip (words[2]), now);
   else if (count == 2 && strcmp (words[0], "adopt") == 0)

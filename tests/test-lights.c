@@ -159,6 +159,101 @@ main (void)
   answer = mc_command (engine, path, "status", TRUE, 3);
   g_assert_nonnull (strstr (answer, "name=Back strip\nicon=strip"));
   g_free (answer);
+  /* how many lights: written, shown, and the effect told again with that count */
+  g_free (written (&length));
+  answer = mc_command (engine, path, "light-leds corsair-lnp@FAKE01/led1 48", TRUE, 3);
+  g_assert_cmpstr (answer, ==, "ok");
+  g_free (answer);
+  {
+    guint8 *told = written (&length);
+
+    g_assert_cmpuint (length, ==, 6 * 65);
+    g_assert_cmpint (told[195 + 1], ==, 0x35);
+    g_assert_cmpint (told[195 + 4], ==, 48);
+    g_free (told);
+  }
+  answer = mc_command (engine, path, "status", TRUE, 3);
+  g_assert_nonnull (strstr (answer, "leds=48"));
+  g_assert_nonnull (strstr (answer, "leds=204"));     /* the other channel: nobody has counted it */
+  g_assert_nonnull (strstr (answer, "name=Front strip"));
+  g_free (answer);
+  answer = mc_command (engine, path, "light-leds corsair-lnp@FAKE01/led1 0", TRUE, 3);
+  g_assert_true (g_str_has_prefix (answer, "error "));
+  g_free (answer);
+  answer = mc_command (engine, path, "light-leds corsair-lnp@FAKE01/led1 205", TRUE, 3);
+  g_assert_true (g_str_has_prefix (answer, "error "));
+  g_free (answer);
+  answer = mc_command (engine, path, "light-leds corsair-lnp@FAKE01/led1 many", TRUE, 3);
+  g_assert_true (g_str_has_prefix (answer, "error "));
+  g_free (answer);
+  /* the memory: not looked for until somebody says so */
+  answer = mc_command (engine, path, "status", TRUE, 3);
+  g_assert_nonnull (strstr (answer, "[hint memory]\non=false\nmodules=0"));
+  g_assert_null (strstr (answer, "corsair-dimm"));
+  g_free (answer);
+  answer = mc_command (engine, path, "light corsair-dimm fixed #ff0000", TRUE, 3);
+  g_assert_true (g_str_has_prefix (answer, "error "));
+  g_free (answer);
+  answer = mc_command (engine, path, "memory-lights on", TRUE, 3);
+  g_assert_cmpstr (answer, ==, "ok");
+  g_free (answer);
+  answer = mc_command (engine, path, "status", TRUE, 3);
+  /* two modules in the tree (0x50 and 0x52): their lights are at 0x58 and 0x5a */
+  g_assert_nonnull (strstr (answer, "[light corsair-dimm]\nlabel=Corsair memory with lights, 2 modules\nkind=memory\nset=false"));
+  g_assert_nonnull (strstr (answer, "[hint memory]\non=true\nmodules=2"));
+  g_free (answer);
+  {
+    gchar *bus = g_build_filename (root, "dev", "i2c-0", NULL);
+    guint8 *told = NULL;
+    gsize told_length = 0;
+
+    /* finding them wrote nothing */
+    g_assert_true (g_file_get_contents (bus, (gchar **) &told, &told_length, NULL));
+    g_assert_cmpuint (told_length, ==, 0);
+    g_free (told);
+    /* a moving effect is not for the memory */
+    answer = mc_command (engine, path, "light corsair-dimm rainbow", TRUE, 3);
+    g_assert_true (g_str_has_prefix (answer, "error "));
+    g_free (answer);
+    /* one colour at half brightness: one write for each module, the checksum at its end */
+    answer = mc_command (engine, path, "light corsair-dimm fixed #0000ff #000000 medium 50", TRUE, 3);
+    g_assert_cmpstr (answer, ==, "ok");
+    g_free (answer);
+    g_assert_true (g_file_get_contents (bus, (gchar **) &told, &told_length, NULL));
+    g_assert_cmpuint (told_length, ==, 2 * 34);
+    g_assert_cmpint (told[0], ==, 0x58);
+    g_assert_cmpint (told[1], ==, 0x31);
+    g_assert_cmpint (told[2], ==, 0x0a);
+    g_assert_cmpint (told[3], ==, 0x00);
+    g_assert_cmpint (told[5], ==, 0x7f);
+    g_assert_cmpint (told[2 + 28 + 2], ==, 0x7f);
+    g_assert_cmpint (told[34], ==, 0x5a);
+    g_free (told);
+    /* the known packet: ten times 00 00 28 has the checksum 93 */
+    g_assert_true (g_file_set_contents (bus, "", 0, NULL));
+    answer = mc_command (engine, path, "light corsair-dimm fixed #000028", TRUE, 3);
+    g_assert_cmpstr (answer, ==, "ok");
+    g_free (answer);
+    g_assert_true (g_file_get_contents (bus, (gchar **) &told, &told_length, NULL));
+    g_assert_cmpint (told[33], ==, 0x93);
+    g_free (told);
+    /* off is black */
+    g_assert_true (g_file_set_contents (bus, "", 0, NULL));
+    answer = mc_command (engine, path, "light corsair-dimm off", TRUE, 3);
+    g_assert_cmpstr (answer, ==, "ok");
+    g_free (answer);
+    g_assert_true (g_file_get_contents (bus, (gchar **) &told, &told_length, NULL));
+    g_assert_cmpint (told[5], ==, 0x00);
+    g_free (told);
+    g_assert_true (g_file_set_contents (bus, "", 0, NULL));
+    g_free (bus);
+  }
+  answer = mc_command (engine, path, "memory-lights off", TRUE, 3);
+  g_assert_cmpstr (answer, ==, "ok");
+  g_free (answer);
+  answer = mc_command (engine, path, "status", TRUE, 3);
+  g_assert_null (strstr (answer, "[light corsair-dimm]\nlabel"));
+  g_free (answer);
   answer = mc_command (engine, path, "light-name corsair-lnp@FAKE01/led9 x", TRUE, 3);
   g_assert_true (g_str_has_prefix (answer, "error "));
   g_free (answer);

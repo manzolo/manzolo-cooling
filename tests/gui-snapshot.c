@@ -267,8 +267,9 @@ on_step (gpointer data)
         }
       CHECK (!gtk_widget_get_sensitive (named ("curve-apply")));
       break;
-    case 12:  /* the regulator, the fan of the board, the SATA disk nobody reads */
-      CHECK (children (named ("more")) == 3);
+    case 12:  /* the regulator, the fan of the board, the SATA disk nobody reads, the memory nobody has asked */
+      CHECK (children (named ("more")) == 4);
+      CHECK (named ("more-memory-on") != NULL);
       /* the two channels of the lights, as their device has them; one is given a colour */
       CHECK (children (named ("lights")) == 4);
       CHECK (!in_file ("[light "));

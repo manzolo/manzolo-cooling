@@ -15,8 +15,21 @@ typedef struct
   gchar *id;       /* "corsair-lnp@SERIAL/led1": what the configuration calls it */
   gchar *label;    /* for a person: "Corsair Lighting Node PRO, channel 1" */
   gchar *node;     /* the file to write to */
-  gint   channel;  /* of the device, from 0 */
+  gint   channel;  /* of the device, from 0; -1: the modules of memory */
+  guint8 modules[4];   /* the memory: where each module answers on the bus */
+  guint  n_modules;
 } McLightPort;
+
+/* The lights of the memory (Corsair Vengeance RGB Pro, DDR4, on the SMBus
+ * of an Intel board) are looked for only after this was called with TRUE:
+ * looking means asking on the bus the memory tells its timings on, and that
+ * is done on nobody's machine without being asked. They take one colour,
+ * told directly: nothing is saved in the module, whose own brightness is
+ * not touched (when another program left it at nothing they stay dark). */
+void mc_lights_memory (gboolean wanted);
+/* What there is to say on the page of the other hardware: a bus where the
+ * memory could be asked, and how many modules answered. */
+void mc_lights_memory_state (gboolean *bus, guint *modules);
 
 /* The channels of the lights this machine has, of McLightPort.
  * MANZOLO_COOLING_SYS and MANZOLO_COOLING_DEV take the place of /sys and

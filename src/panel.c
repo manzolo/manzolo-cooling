@@ -1169,8 +1169,9 @@ typedef struct
   Panel     *panel;
   gchar     *id;
   gchar     *shown;
-  GtkWidget *mode, *first, *second, *speed, *brightness;
+  GtkWidget *mode, *first, *second, *speed, *brightness, *leds;
   guint      soon;     /* the brightness is told when the hand has stopped */
+  guint      counted;  /* and so is the number of lights */
 } Light;
 
 static void
@@ -1333,6 +1334,31 @@ on_brightness (GtkRange *range, gpointer data)
   light->soon = g_timeout_add (350, on_brightness_soon, light);
 }
 
+static gboolean
+on_leds_soon (gpointer data)
+{
+  Light *light = data;
+  Later *later = g_new0 (Later, 1);
+
+  light->counted = 0;
+  later->panel = light->panel;
+  later->line = g_strdup_printf ("light-leds %s %d", light->id, gtk_spin_button_get_value_as_int (GTK_SPIN_BUTTON (light->leds)));
+  g_idle_add (on_later, later);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+on_leds (GtkSpinButton *spin, gpointer data)
+{
+  Light *light = data;
+
+  if (light->panel->updating)
+    return;
+  if (light->counted != 0)
+    g_source_remove (light->counted);
+  light->counted = g_timeout_add (700, on_leds_soon, light);
+}
+
 static void
 fill_lights (Panel *panel, GKeyFile *status)
 {
@@ -1374,7 +1400,9 @@ fill_lights (Panel *panel, GKeyFile *status)
           GtkWidget *card = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14), *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
           GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10), *title = gtk_label_new (NULL);
           gchar *icon = g_key_file_get_string (status, groups[i], "icon", NULL);
-          Kind kind = KIND_LIGHT;
+          gchar *what = g_key_file_get_string (status, groups[i], "kind", NULL);
+          gboolean memory = g_strcmp0 (what, "memory") == 0;
+          Kind kind = memory ? KIND_MEMORY : KIND_LIGHT;
           GtkWidget *picture, *chooser = gtk_menu_button_new (), *popover, *icons = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 2);
           gchar *chooser_name = g_strconcat ("light-icon-", groups[i] + strlen ("light "), NULL);
           gchar *label = g_key_file_get_string (status, groups[i], "label", NULL);
@@ -1383,7 +1411,7 @@ fill_lights (Panel *panel, GKeyFile *status)
           gchar *second = g_key_file_get_string (status, groups[i], "color2", NULL);
           gchar *speed = g_key_file_get_string (status, groups[i], "speed", NULL);
           gchar *given = g_key_file_get_string (status, groups[i], "name", NULL);
-          const gchar *shown = given != NULL ? given : label != NULL ? label : groups[i] + strlen ("light ");
+          const gchar *shown = given != NULL ? given : memory ? _("Memory") : label != NULL ? label : groups[i] + strlen ("light ");
           gchar *markup = g_markup_printf_escaped ("<span size=\"large\" weight=\"bold\">%s</span>", shown);
           GtkWidget *heading = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
           GtkWidget *rename = gtk_button_new_from_icon_name ("document-edit-symbolic", GTK_ICON_SIZE_BUTTON);
@@ -1437,14 +1465,15 @@ fill_lights (Panel *panel, GKeyFile *status)
           gtk_widget_set_sensitive (rename, panel->may_write && !panel->only_looking);
           g_signal_connect (rename, "clicked", G_CALLBACK (on_light_rename), light);
           gtk_box_pack_start (GTK_BOX (heading), rename, FALSE, FALSE, 0);
-          if (given != NULL && label != NULL)
+          if ((given != NULL || memory) && label != NULL)
             gtk_box_pack_start (GTK_BOX (heading), dim_label (label), FALSE, FALSE, 6);
           gtk_box_pack_start (GTK_BOX (box), heading, FALSE, FALSE, 0);
 
           light->mode = gtk_combo_box_text_new ();
           gtk_widget_set_name (light->mode, name);
           gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (light->mode), "unset", _("As the device has it"));
-          for (j = 0; j < G_N_ELEMENTS (light_ids); j++)
+          /* the memory takes a colour or none */
+          for (j = 0; j < (memory ? 2 : G_N_ELEMENTS (light_ids)); j++)
             gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (light->mode), light_ids[j], _(light_names[j]));
           gtk_combo_box_set_active_id (GTK_COMBO_BOX (light->mode), mode != NULL ? mode : "unset");
           light->first = gtk_color_button_new ();
@@ -1474,10 +1503,48 @@ fill_lights (Panel *panel, GKeyFile *status)
           g_signal_connect (light->speed, "changed", G_CALLBACK (on_light), light);
           gtk_box_pack_start (GTK_BOX (row), light->mode, FALSE, FALSE, 0);
           gtk_box_pack_start (GTK_BOX (row), light->first, FALSE, FALSE, 0);
-          gtk_box_pack_start (GTK_BOX (row), light->second, FALSE, FALSE, 0);
-          gtk_box_pack_start (GTK_BOX (row), light->speed, FALSE, FALSE, 0);
+          if (!memory)
+            {
+              gtk_box_pack_start (GTK_BOX (row), light->second, FALSE, FALSE, 0);
+              gtk_box_pack_start (GTK_BOX (row), light->speed, FALSE, FALSE, 0);
+            }
+          else
+            {
+              g_object_ref_sink (light->second);
+              g_object_ref_sink (light->speed);
+              g_object_set_data_full (G_OBJECT (card), "second", light->second, g_object_unref);
+              g_object_set_data_full (G_OBJECT (card), "speed", light->speed, g_object_unref);
+            }
+          g_free (what);
           gtk_box_pack_start (GTK_BOX (dimmer), dim_label (_("Brightness")), FALSE, FALSE, 0);
           gtk_box_pack_start (GTK_BOX (dimmer), light->brightness, FALSE, FALSE, 0);
+          {
+            GtkWidget *count = dim_label (_("LEDs"));
+            gchar *leds_name = g_strconcat ("light-leds-", light->id, NULL);
+
+            light->leds = gtk_spin_button_new_with_range (1, 204, 1);
+            gtk_widget_set_name (light->leds, leds_name);
+            g_free (leds_name);
+            gtk_spin_button_set_value (GTK_SPIN_BUTTON (light->leds),
+                                       g_key_file_has_key (status, groups[i], "leds", NULL)
+                                       ? g_key_file_get_integer (status, groups[i], "leds", NULL) : 204);
+            gtk_widget_set_tooltip_text (light->leds, _("How many LEDs this channel has. If part of a strip does not follow the others, the number here is probably too high."));
+            gtk_widget_set_sensitive (light->leds, panel->may_write);
+            gtk_widget_set_margin_start (count, 18);
+            g_signal_connect (light->leds, "value-changed", G_CALLBACK (on_leds), light);
+            if (!memory)
+              {
+                gtk_box_pack_start (GTK_BOX (dimmer), count, FALSE, FALSE, 0);
+                gtk_box_pack_start (GTK_BOX (dimmer), light->leds, FALSE, FALSE, 0);
+              }
+            else
+              {
+                g_object_ref_sink (count);
+                g_object_unref (count);
+                g_object_ref_sink (light->leds);
+                g_object_set_data_full (G_OBJECT (card), "leds", light->leds, g_object_unref);
+              }
+          }
           gtk_box_pack_start (GTK_BOX (box), row, FALSE, FALSE, 0);
           gtk_box_pack_start (GTK_BOX (box), dimmer, FALSE, FALSE, 0);
           g_free (rename_name);
@@ -1622,10 +1689,14 @@ fill_more (Panel *panel, GKeyFile *status)
   gchar *disks = g_key_file_get_string (status, "hint drivetemp", "disks", NULL);
   gchar *vendor = g_key_file_get_string (status, "hint board", "vendor", NULL);
   gchar *modules = g_key_file_get_string (status, "hint modules", "on", NULL);
+  gboolean memory = g_key_file_has_group (status, "hint memory") && !panel->only_looking;
+  gboolean memory_on = g_key_file_get_boolean (status, "hint memory", "on", NULL);
+  gint memory_modules = g_key_file_get_integer (status, "hint memory", "modules", NULL);
   gchar *listed = g_strjoinv ("|", fans);
   gchar *key = g_strconcat (disks != NULL ? disks : "", "#", vendor != NULL ? vendor : "", "#", listed, "#",
                             modules != NULL ? modules : "", panel->only_looking ? "#looking" : "",
-                            panel->working ? "#working" : "", panel->may_write ? "#may" : "", NULL);
+                            panel->working ? "#working" : "", panel->may_write ? "#may" : "",
+                            memory ? (memory_on ? (memory_modules > 0 ? "#memory-found" : "#memory-none") : "#memory-off") : "", NULL);
   GtkWidget *box, *button;
   guint i;
 
@@ -1732,6 +1803,38 @@ fill_more (Panel *panel, GKeyFile *status)
           g_free (commands);
           g_free (text);
           g_free (lower);
+        }
+
+      /* the lights of the memory: looked for only when asked */
+      if (memory && !memory_on)
+        {
+          box = more_entry (panel, KIND_MEMORY, _("Lights of the memory"),
+                            _("Some memory has lights that can be given a colour (Corsair Vengeance RGB Pro). To find "
+                              "out, the regulator must ask on the line the memory itself talks on, so it does it only "
+                              "if you say so."));
+          button = more_button (panel, box, "more-memory-on", _("_Look for the lights of the memory"));
+          gtk_widget_set_sensitive (button, panel->may_write && !panel->working);
+          button_set (button, "line", "memory-lights on");
+          button_set (button, "question", _("Look for the lights of the memory?"));
+          button_set (button, "detail",
+                      _("The regulator asks each module of memory whether it is one of those it knows: two readings, "
+                        "nothing written. If some answer, they appear under \"Lights\", and a colour is sent only when "
+                        "you choose one there. The colour is not saved in the memory."));
+          more_note (box, _("If the lights stay dark with a colour chosen, another program left their brightness at "
+                            "nothing: that can be raised only from the program of who made the memory."), NULL);
+        }
+      else if (memory)
+        {
+          gchar *text = memory_modules > 0
+                        ? g_strdup_printf (_("%d modules answered: they are under \"Lights\", as \"Memory\"."), memory_modules)
+                        : g_strdup (_("No module of memory answered as one with lights the regulator knows."));
+
+          box = more_entry (panel, KIND_MEMORY, _("Lights of the memory"), text);
+          button = more_button (panel, box, "more-memory-off", _("_Stop looking for the lights of the memory"));
+          gtk_widget_set_sensitive (button, panel->may_write && !panel->working);
+          button_set (button, "line", "memory-lights off");
+          more_note (box, _("The colour the memory has now stays until the computer is turned off."), NULL);
+          g_free (text);
         }
 
       /* what was turned on from here */

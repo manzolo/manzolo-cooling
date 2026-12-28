@@ -422,3 +422,39 @@ msgstr "Scheda video"
 
 msgid "Choose the drawing"
 msgstr "Scegli il disegno"
+
+msgid "LEDs"
+msgstr "LED"
+
+msgid "How many LEDs this channel has. If part of a strip does not follow the others, the number here is probably too high."
+msgstr "Quanti LED ha questo canale. Se un pezzo di striscia non segue gli altri, probabilmente il numero qui è troppo alto."
+
+msgid "Lights of the memory"
+msgstr "Luci della memoria"
+
+msgid "Some memory has lights that can be given a colour (Corsair Vengeance RGB Pro). To find out, the regulator must ask on the line the memory itself talks on, so it does it only if you say so."
+msgstr "Alcuni banchi di memoria hanno luci a cui si può dare un colore (Corsair Vengeance RGB Pro). Per saperlo il regolatore deve chiedere sulla linea su cui parla la memoria stessa, quindi lo fa solo se lo dici tu."
+
+msgid "_Look for the lights of the memory"
+msgstr "_Cerca le luci della memoria"
+
+msgid "Look for the lights of the memory?"
+msgstr "Cercare le luci della memoria?"
+
+msgid "The regulator asks each module of memory whether it is one of those it knows: two readings, nothing written. If some answer, they appear under \"Lights\", and a colour is sent only when you choose one there. The colour is not saved in the memory."
+msgstr "Il regolatore chiede a ogni banco di memoria se è uno di quelli che conosce: due letture, nessuna scrittura. Se qualcuno risponde, compare sotto «Luci», e un colore viene mandato solo quando lo scegli lì. Il colore non viene salvato nella memoria."
+
+msgid "If the lights stay dark with a colour chosen, another program left their brightness at nothing: that can be raised only from the program of who made the memory."
+msgstr "Se le luci restano buie con un colore scelto, un altro programma ha lasciato la loro luminosità a zero: si può rialzare solo dal programma di chi ha fatto la memoria."
+
+msgid "%d modules answered: they are under \"Lights\", as \"Memory\"."
+msgstr "Hanno risposto %d banchi: sono sotto «Luci», come «Memoria»."
+
+msgid "No module of memory answered as one with lights the regulator knows."
+msgstr "Nessun banco di memoria ha risposto come uno con luci che il regolatore conosce."
+
+msgid "_Stop looking for the lights of the memory"
+msgstr "_Non cercare più le luci della memoria"
+
+msgid "The colour the memory has now stays until the computer is turned off."
+msgstr "Il colore che la memoria ha adesso resta finché il computer non viene spento."
