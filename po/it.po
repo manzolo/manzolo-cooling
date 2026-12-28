@@ -476,3 +476,6 @@ msgstr "Sposta _su in questo elenco"
 
 msgid "Move _down in this list"
 msgstr "Sposta _giù in questo elenco"
+
+msgid "This effect has its own colours, and they cannot be dimmed"
+msgstr "Questo effetto ha i suoi colori, e non si possono attenuare"

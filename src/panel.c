@@ -1230,7 +1230,12 @@ light_sensitive (Light *light)
   gtk_widget_set_sensitive (light->first, may && mode >= 0 && light_colours[mode] >= 1);
   gtk_widget_set_sensitive (light->second, may && mode >= 0 && light_colours[mode] >= 2);
   gtk_widget_set_sensitive (light->speed, may && mode >= 2);
-  gtk_widget_set_sensitive (light->brightness, may && mode >= 1);
+  /* an effect with no colours of ours has no brightness either: these
+   * devices are dimmed by dimming the colours, and it has none to dim */
+  gtk_widget_set_sensitive (light->brightness, may && mode >= 1 && light_colours[mode] >= 1);
+  gtk_widget_set_tooltip_text (light->brightness, mode >= 1 && light_colours[mode] == 0
+                               ? _("This effect has its own colours, and they cannot be dimmed")
+                               : _("Brightness"));
 }
 
 static gchar *

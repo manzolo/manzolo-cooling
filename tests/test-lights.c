@@ -253,6 +253,19 @@ main (void)
       g_assert_cmpmem (told, told_length, known, sizeof known);
     }
     g_free (told);
+    /* an effect with two colours at 40%: dimmed in the colours, the byte after each left full */
+    g_assert_true (g_file_set_contents (bus, "", 0, NULL));
+    answer = mc_command (engine, path, "light corsair-dimm/1 pulse #ff8000 #0000ff medium 40", TRUE, 3);
+    g_assert_cmpstr (answer, ==, "ok");
+    g_free (answer);
+    g_assert_true (g_file_get_contents (bus, (gchar **) &told, &told_length, NULL));
+    g_assert_cmpuint (told_length, ==, 22);
+    {
+      static const guint8 dimmed[] = { 0x66, 0x33, 0x00, 0xff, 0x00, 0x00, 0x66, 0xff };
+
+      g_assert_cmpmem (told + 2 + 4, 8, dimmed, sizeof dimmed);
+    }
+    g_free (told);
     /* one colour at half brightness on the third: its ten colours first, then the effect */
     g_assert_true (g_file_set_contents (bus, "", 0, NULL));
     answer = mc_command (engine, path, "light corsair-dimm/3 fixed #0000ff #000000 slow 50", TRUE, 3);
@@ -295,7 +308,7 @@ main (void)
     }
     answer = mc_command (engine, path, "status", TRUE, 3);
     g_assert_nonnull (strstr (answer, "lights-off=true"));
-    g_assert_nonnull (strstr (answer, "mode=rainbow"));
+    g_assert_nonnull (strstr (answer, "mode=pulse"));
     g_free (answer);
     /* chosen while they are off: kept, not shown */
     g_assert_true (g_file_set_contents (bus, "", 0, NULL));

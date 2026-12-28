@@ -478,7 +478,6 @@ static gboolean
 memory_apply (const McLightPort *port, const McLight *light, GError **error)
 {
   guint8 effect[20] = { 0 }, colours[40];
-  guint8 bright = (guint8) (light->brightness * 255 / 100);
   GString *text = g_string_new (NULL);
   struct stat what;
   gboolean device, ok = TRUE, fixed = light->mode <= 1;
@@ -495,10 +494,17 @@ memory_apply (const McLightPort *port, const McLight *light, GError **error)
   effect[1] = (guint8) (2 - light->speed);
   effect[2] = 0x01;                          /* the colours given, not some of its own */
   effect[3] = memory_directions[light->mode];
-  memcpy (effect + 4, light->color, 3);
-  effect[7] = bright;
-  memcpy (effect + 8, light->color2, 3);
-  effect[11] = bright;
+  /* The brightness is in the colours. The fourth byte of each colour was
+   * taken for it, and four modules with the rainbow at 0x30, 0x33, 0xdb and
+   * 0xe0 were seen all alike: the module does not go by it. So an effect
+   * with no colours of ours (the rainbow) has no brightness to give. */
+  for (n = 0; n < 3; n++)
+    {
+      effect[4 + n] = (guint8) (light->color[n] * light->brightness / 100);
+      effect[8 + n] = (guint8) (light->color2[n] * light->brightness / 100);
+    }
+  effect[7] = 0xff;
+  effect[11] = 0xff;
   for (led = 0; led < 10; led++)
     {
       for (n = 0; n < 3; n++)
