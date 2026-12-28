@@ -4,7 +4,8 @@
  * to. The device runs the effect by itself once it is told.
  *
  * The protocol is the one the liquidctl project documents for the Corsair
- * Commander Pro and Lighting Node Pro. */
+ * Commander Pro and Lighting Node Pro, with the brightness (0x39) that the
+ * OpenRGB project documents for the same devices. */
 #ifndef MANZOLO_COOLING_LIGHTS_H
 #define MANZOLO_COOLING_LIGHTS_H
 

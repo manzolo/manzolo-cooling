@@ -42,7 +42,7 @@ restart.
   ![A curve, its points to drag](docs/curves.png)
 - **Lights**, when the machine has some that can be driven: for now the
   two channels of a Corsair Lighting Node Pro. An effect (one colour,
-  rainbow, breathing, ...), one or two colours, a speed; the device runs it
+  rainbow, breathing, ...), one or two colours, a speed, a brightness; the device runs it
   by itself and the regulator tells it again at every start. A light nobody
   has set is not touched. The lights of a Commander Pro, of the board and
   of the memory are not driven.

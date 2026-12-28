@@ -404,3 +404,6 @@ msgstr "L'effetto lo esegue il dispositivo da solo, e il regolatore glielo ripet
 
 msgid "Lights"
 msgstr "Luci"
+
+msgid "Brightness"
+msgstr "Luminosità"

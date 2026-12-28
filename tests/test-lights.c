@@ -48,7 +48,7 @@ main (void)
   g_assert_null (mc_lights_find (ports, "corsair-lnp@FAKE01/led3"));
 
   /* --- what the file may say --- */
-  config = mc_config_parse ("[light corsair-lnp@FAKE01/led2]\nmode=pulse\ncolor=#ff8000\ncolor2=#0000ff\nspeed=slow\nleds=20\n", &error);
+  config = mc_config_parse ("[light corsair-lnp@FAKE01/led2]\nmode=pulse\ncolor=#ff8000\ncolor2=#0000ff\nspeed=slow\nleds=20\nbrightness=40\n", &error);
   g_assert_no_error (error);
   g_assert_cmpuint (config->lights->len, ==, 1);
 
@@ -56,18 +56,20 @@ main (void)
    *     bytes, the first always 0 --- */
   g_assert_true (mc_light_apply (port, config->lights->pdata[0], &error));
   bytes = written (&length);
-  g_assert_cmpuint (length, ==, 5 * 65);
+  g_assert_cmpuint (length, ==, 6 * 65);
   {
     static const guint8 reset[] = { 0x00, 0x37, 0x01 }, begin[] = { 0x00, 0x34, 0x01 }, state[] = { 0x00, 0x38, 0x01, 0x01 };
     static const guint8 effect[] = { 0x00, 0x35, 0x01, 0x00, 20, 0x02, 0x02, 0x01, 0x00, 0xff,
                                      0xff, 0x80, 0x00, 0x00, 0x00, 0xff, 0x00 };
     static const guint8 commit[] = { 0x00, 0x33, 0xff, 0x00 };
+    static const guint8 bright[] = { 0x00, 0x39, 0x01, 40 };
 
     g_assert_cmpmem (bytes, sizeof reset, reset, sizeof reset);
     g_assert_cmpmem (bytes + 65, sizeof begin, begin, sizeof begin);
     g_assert_cmpmem (bytes + 130, sizeof state, state, sizeof state);
     g_assert_cmpmem (bytes + 195, sizeof effect, effect, sizeof effect);
-    g_assert_cmpmem (bytes + 260, sizeof commit, commit, sizeof commit);
+    g_assert_cmpmem (bytes + 260, sizeof bright, bright, sizeof bright);
+    g_assert_cmpmem (bytes + 325, sizeof commit, commit, sizeof commit);
   }
   g_free (bytes);
   mc_config_free (config);
@@ -95,7 +97,8 @@ main (void)
   g_assert_null (mc_config_parse ("[light x]\nmode=fixed\ncolor=#ff00\n", NULL));
   g_assert_null (mc_config_parse ("[light x]\nmode=fixed\nspeed=ludicrous\n", NULL));
   g_assert_null (mc_config_parse ("[light x]\nmode=fixed\nleds=500\n", NULL));
-  g_assert_null (mc_config_parse ("[light x]\nmode=fixed\nbrightness=3\n", NULL));
+  g_assert_null (mc_config_parse ("[light x]\nmode=fixed\nbrightness=300\n", NULL));
+  g_assert_null (mc_config_parse ("[light x]\nmode=fixed\nshine=3\n", NULL));
 
   /* --- from the panel: written in the file, told to the device, shown --- */
   g_assert_true (g_file_set_contents (path, "# mine\n[daemon]\nprofile=quiet\n", -1, NULL));
@@ -110,9 +113,11 @@ main (void)
   g_assert_cmpstr (answer, ==, "ok");
   g_free (answer);
   bytes = written (&length);
-  g_assert_cmpuint (length, ==, 5 * 65);
+  g_assert_cmpuint (length, ==, 6 * 65);
   g_assert_cmpint (bytes[195 + 10], ==, 0x00);
   g_assert_cmpint (bytes[195 + 11], ==, 0xff);
+  g_assert_cmpint (bytes[260 + 1], ==, 0x39);     /* nothing said: full brightness, never the one of the device */
+  g_assert_cmpint (bytes[260 + 3], ==, 100);
   g_free (bytes);
   g_assert_true (g_file_get_contents (path, &file, NULL, NULL));
   g_assert_nonnull (strstr (file, "# mine"));
@@ -147,7 +152,7 @@ main (void)
   /* --- at the start the regulator tells the lights of the file again --- */
   mc_lights_apply_all (mc_engine_config (engine));
   g_free (written (&length));
-  g_assert_cmpuint (length, ==, 5 * 65);
+  g_assert_cmpuint (length, ==, 6 * 65);
 
   mc_engine_free (engine);
   g_ptr_array_free (ports, TRUE);

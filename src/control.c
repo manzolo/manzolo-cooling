@@ -185,6 +185,7 @@ lights (GKeyFile *file, const McConfig *config)
           g_key_file_set_string (file, group, "color", first);
           g_key_file_set_string (file, group, "color2", second);
           g_key_file_set_string (file, group, "speed", mc_light_speeds[light->speed]);
+          g_key_file_set_integer (file, group, "brightness", light->brightness);
           g_free (second);
           g_free (first);
         }
@@ -193,7 +194,7 @@ lights (GKeyFile *file, const McConfig *config)
   g_ptr_array_free (ports, TRUE);
 }
 
-/* "light ID MODE [#COLOUR [#COLOUR [SPEED]]]": written in the file, and
+/* "light ID MODE [#COLOUR [#COLOUR [SPEED [BRIGHTNESS]]]]": written in the file, and
  * told to the device. */
 static gchar *
 light_command (McEngine *engine, const gchar *path, const gchar *id, const gchar *rest, gint64 now)
@@ -206,12 +207,13 @@ light_command (McEngine *engine, const gchar *path, const gchar *id, const gchar
 
   if (port == NULL)
     answer = g_strdup ("error no such light");
-  else if (count < 1 || count > 4)
-    answer = g_strdup ("error light: a mode, then one or two colours and a speed");
+  else if (count < 1 || count > 5)
+    answer = g_strdup ("error light: a mode, then one or two colours, a speed and a brightness");
   else
     {
       const gchar *pairs[] = { "mode", said[0], "color", count > 1 ? said[1] : "#ffffff",
-                               "color2", count > 2 ? said[2] : "#000000", "speed", count > 3 ? said[3] : "medium", NULL };
+                               "color2", count > 2 ? said[2] : "#000000", "speed", count > 3 ? said[3] : "medium",
+                               "brightness", count > 4 ? said[4] : "100", NULL };
       gchar *group = g_strconcat ("light ", id, NULL);
 
       answer = change_section (engine, path, group, pairs, now);

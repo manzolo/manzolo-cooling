@@ -71,6 +71,7 @@ typedef struct
   guint8 color2[3];    /* for the effects between two colours */
   gint   speed;        /* 0 fast, 1 medium, 2 slow */
   gint   leds;         /* how many lights of the channel, from the first */
+  gint   brightness;   /* 0 to 100: the device keeps its own, and it may be 0 */
 } McLight;
 
 /* "off", "fixed", "rainbow", ...: NULL at the end. */

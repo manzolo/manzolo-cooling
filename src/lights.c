@@ -139,6 +139,9 @@ gboolean
 mc_light_apply (const McLightPort *port, const McLight *light, GError **error)
 {
   guint8 channel = port->channel, effect[14], state[2] = { channel, 0x01 }, commit = 0xff;
+  /* the device keeps a brightness of its own, which another program may
+   * have left at nothing: an effect alone would then show no light */
+  guint8 brightness[2] = { channel, light->brightness };
   guint colours = mode_colours[light->mode], used = 8;
   struct stat what;
   gboolean device, ok;
@@ -174,6 +177,7 @@ mc_light_apply (const McLightPort *port, const McLight *light, GError **error)
        && send (fd, device, 0x34, &channel, 1, error)   /* an effect begins */
        && send (fd, device, 0x38, state, 2, error)      /* run by the device */
        && send (fd, device, 0x35, effect, used, error)
+       && send (fd, device, 0x39, brightness, 2, error)
        && send (fd, device, 0x33, &commit, 1, error);
   close (fd);
   return ok;

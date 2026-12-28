@@ -306,7 +306,7 @@ on_step (gpointer data)
         gsize length = 0;
 
         g_file_get_contents (device, &bytes, &length, NULL);
-        CHECK (length == 5 * 65);       /* told to the device, once */
+        CHECK (length == 6 * 65);       /* told to the device, once */
         g_free (bytes);
         g_free (device);
       }

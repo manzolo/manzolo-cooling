@@ -1158,7 +1158,8 @@ typedef struct
 {
   Panel     *panel;
   gchar     *id;
-  GtkWidget *mode, *first, *second, *speed;
+  GtkWidget *mode, *first, *second, *speed, *brightness;
+  guint      soon;     /* the brightness is told when the hand has stopped */
 } Light;
 
 static void
@@ -1166,6 +1167,8 @@ light_free (gpointer data)
 {
   Light *light = data;
 
+  if (light->soon != 0)
+    g_source_remove (light->soon);
   g_free (light->id);
   g_free (light);
 }
@@ -1181,6 +1184,7 @@ light_sensitive (Light *light)
   gtk_widget_set_sensitive (light->first, may && mode >= 0 && light_colours[mode] >= 1);
   gtk_widget_set_sensitive (light->second, may && mode >= 0 && light_colours[mode] >= 2);
   gtk_widget_set_sensitive (light->speed, may && mode >= 2);
+  gtk_widget_set_sensitive (light->brightness, may && mode >= 1);
 }
 
 static gchar *
@@ -1222,7 +1226,8 @@ on_light (GtkWidget *widget, gpointer data)
     return;
   first = colour_of (light->first);
   second = colour_of (light->second);
-  line = g_strdup_printf ("light %s %s %s %s %s", light->id, mode, first, second, speed != NULL ? speed : "medium");
+  line = g_strdup_printf ("light %s %s %s %s %s %d", light->id, mode, first, second, speed != NULL ? speed : "medium",
+                          (gint) gtk_range_get_value (GTK_RANGE (light->brightness)));
   light_sensitive (light);
   /* told a moment later: the answer makes this page again, and the widget
    * that is speaking now must have finished */
@@ -1235,6 +1240,28 @@ on_light (GtkWidget *widget, gpointer data)
   }
   g_free (second);
   g_free (first);
+}
+
+static gboolean
+on_brightness_soon (gpointer data)
+{
+  Light *light = data;
+
+  light->soon = 0;
+  on_light (light->brightness, light);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+on_brightness (GtkRange *range, gpointer data)
+{
+  Light *light = data;
+
+  if (light->panel->updating)
+    return;
+  if (light->soon != 0)
+    g_source_remove (light->soon);
+  light->soon = g_timeout_add (350, on_brightness_soon, light);
 }
 
 static void
@@ -1253,8 +1280,9 @@ fill_lights (Panel *panel, GKeyFile *status)
       gchar *second = g_key_file_get_string (status, groups[i], "color2", NULL);
       gchar *speed = g_key_file_get_string (status, groups[i], "speed", NULL);
 
-      g_string_append_printf (key, "%s %s %s %s %s|", groups[i], mode != NULL ? mode : "", first != NULL ? first : "",
-                              second != NULL ? second : "", speed != NULL ? speed : "");
+      g_string_append_printf (key, "%s %s %s %s %s %d|", groups[i], mode != NULL ? mode : "", first != NULL ? first : "",
+                              second != NULL ? second : "", speed != NULL ? speed : "",
+                              g_key_file_get_integer (status, groups[i], "brightness", NULL));
       g_free (speed);
       g_free (second);
       g_free (first);
@@ -1308,6 +1336,13 @@ fill_lights (Panel *panel, GKeyFile *status)
           for (j = 0; j < G_N_ELEMENTS (speed_ids); j++)
             gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (light->speed), speed_ids[j], _(speed_names[j]));
           gtk_combo_box_set_active_id (GTK_COMBO_BOX (light->speed), speed != NULL ? speed : "medium");
+          light->brightness = gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, 0, 100, 5);
+          gtk_scale_set_draw_value (GTK_SCALE (light->brightness), FALSE);
+          gtk_widget_set_size_request (light->brightness, 160, -1);
+          gtk_widget_set_tooltip_text (light->brightness, _("Brightness"));
+          gtk_range_set_value (GTK_RANGE (light->brightness), mode != NULL
+                               ? g_key_file_get_integer (status, groups[i], "brightness", NULL) : 100);
+          g_signal_connect (light->brightness, "value-changed", G_CALLBACK (on_brightness), light);
           light_sensitive (light);
           g_signal_connect (light->mode, "changed", G_CALLBACK (on_light), light);
           g_signal_connect (light->first, "color-set", G_CALLBACK (on_light), light);
@@ -1317,6 +1352,7 @@ fill_lights (Panel *panel, GKeyFile *status)
           gtk_box_pack_start (GTK_BOX (row), light->first, FALSE, FALSE, 0);
           gtk_box_pack_start (GTK_BOX (row), light->second, FALSE, FALSE, 0);
           gtk_box_pack_start (GTK_BOX (row), light->speed, FALSE, FALSE, 0);
+          gtk_box_pack_start (GTK_BOX (row), light->brightness, FALSE, FALSE, 0);
           gtk_box_pack_start (GTK_BOX (box), row, FALSE, FALSE, 0);
           gtk_box_pack_start (GTK_BOX (card), box, TRUE, TRUE, 0);
           gtk_box_pack_start (GTK_BOX (panel->lights), card, FALSE, FALSE, 0);
