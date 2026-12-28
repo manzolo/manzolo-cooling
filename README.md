@@ -128,7 +128,7 @@ An example with a Commander Pro and a water loop is in
 A Debian package (Debian 13, Ubuntu 26.04 and newer), built by `make deb`:
 
 ```sh
-sudo apt install ./manzolo-cooling_0.5.3_amd64.deb
+sudo apt install ./manzolo-cooling_0.5.4_amd64.deb
 ```
 
 The panel is in the menu as "Manzolo Cooling". The package neither enables

@@ -16,6 +16,7 @@ typedef struct
   Panel     *panel;
   gchar     *id;
   GtkWidget *row, *name, *detail, *rpm, *percent, *toggle, *scale, *calibrate;
+  gint min;     /* by hand, the slowest speed of the fan: the handle stops there */
   GtkWidget *automatic, *menu, *pump_item, *drop_item;
   gchar     *shown_name;
   GtkWidget *picture;
@@ -466,6 +467,11 @@ on_scale (GtkRange *range, gpointer data)
 {
   Row *row = data;
 
+  if (gtk_range_get_value (range) < row->min)
+    {
+      gtk_range_set_value (range, row->min);     /* comes back here with the right value */
+      return;
+    }
   if (row->panel->updating)
     return;
   row->touched = g_get_monotonic_time ();
@@ -826,11 +832,12 @@ row_fill (Row *row, GKeyFile *status, const gchar *group)
   gtk_label_set_text (GTK_LABEL (row->percent), text);
   g_free (text);
 
+  /* the bar is always the whole of the speed, so that half is in the middle;
+   * by hand the handle does not go below the slowest speed of the fan */
+  row->min = manual ? min : 0;
   if (!busy)
     {
       gtk_switch_set_state (GTK_SWITCH (row->toggle), !manual);
-      /* by hand: from its slowest speed; by itself: the whole bar, filled to where it is */
-      gtk_range_set_range (GTK_RANGE (row->scale), manual ? min : 0, 100);
       gtk_range_set_value (GTK_RANGE (row->scale),
                            manual ? g_key_file_get_integer (status, group, "manual", NULL) : CLAMP (duty, 0, 100));
     }

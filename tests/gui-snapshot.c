@@ -204,10 +204,13 @@ on_step (gpointer data)
       CHECK (front () == 40);
       snapshot ("02-by-hand.png");
       /* below its minimum the fan does not go, whatever the hand says */
-      gtk_range_set_value (GTK_RANGE (of_type (row, GTK_TYPE_SCALE)), 20);
+      gtk_range_set_value (GTK_RANGE (of_type (row, GTK_TYPE_SCALE)), 5);
       break;
     case 4:
       CHECK (front () == 20);
+      /* the bar is the whole of the speed: 20 is at a fifth of it, and the handle stopped there */
+      CHECK (gtk_adjustment_get_lower (gtk_range_get_adjustment (GTK_RANGE (of_type (row, GTK_TYPE_SCALE)))) == 0);
+      CHECK (gtk_range_get_value (GTK_RANGE (of_type (row, GTK_TYPE_SCALE))) == 20);
       /* the pump has no curve: automatic is refused, and the window says so */
       CHECK (g_strcmp0 (gtk_label_get_text (GTK_LABEL (named ("message"))), "") == 0);
       gtk_switch_set_active (GTK_SWITCH (of_type (pump, GTK_TYPE_SWITCH)), TRUE);
