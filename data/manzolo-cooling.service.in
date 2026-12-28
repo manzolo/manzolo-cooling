@@ -1,0 +1,21 @@
+[Unit]
+Description=Manzolo Cooling: fan and pump regulator
+Documentation=https://github.com/manzolo/manzolo-cooling
+# One regulator at a time: the script this one takes the place of.
+Conflicts=corsair-fan.service
+
+[Service]
+Type=notify
+ExecStart=@SBINDIR@/manzolo-coolingd
+ExecReload=/bin/kill -HUP $MAINPID
+# Also when the regulator dies without a word: the fans are not left slow.
+ExecStopPost=@SBINDIR@/manzolo-coolingd --failsafe
+Restart=on-failure
+RestartSec=5
+WatchdogSec=60
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

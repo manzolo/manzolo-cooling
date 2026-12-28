@@ -1,0 +1,60 @@
+/* inventory.h - what this machine has to offer: the temperatures that can be
+ * read and the fans (and pumps) that can be driven. Each kind of hardware is
+ * a module that adds its own to the list; the rest of the program only sees
+ * sensors and fans with a name that stays the same from one boot to the
+ * next. */
+#ifndef MANZOLO_COOLING_INVENTORY_H
+#define MANZOLO_COOLING_INVENTORY_H
+
+#include <glib.h>
+
+typedef struct _McSensor McSensor;
+typedef struct _McFan McFan;
+
+struct _McSensor
+{
+  gchar *id;      /* "coretemp/temp1", "nvme@0000:03:00.0/temp1" */
+  gchar *label;   /* as the hardware calls it, or NULL */
+  gchar *path;    /* the file to read, for the sensors of the kernel */
+};
+
+struct _McFan
+{
+  gchar *id;           /* "corsaircpro/pwm1" */
+  gchar *label;        /* as the hardware calls it, or NULL */
+  gchar *pwm_path;     /* 0..255 */
+  gchar *enable_path;  /* who drives it: 1 is us; NULL when there is no choice */
+  gchar *rpm_path;     /* NULL when it does not tell how fast it turns */
+};
+
+typedef struct
+{
+  GPtrArray *sensors;
+  GPtrArray *fans;
+} McInventory;
+
+/* Looks at what is there now. `hwmon_root` is /sys/class/hwmon, or a folder
+ * made like it. Never NULL: a machine with nothing gives two empty lists. */
+McInventory *mc_inventory_scan (const gchar *hwmon_root);
+void         mc_inventory_free (McInventory *inventory);
+
+McSensor *mc_inventory_sensor (McInventory *inventory, const gchar *id);
+McFan    *mc_inventory_fan    (McInventory *inventory, const gchar *id);
+
+/* FALSE when it cannot be read, or when what it says is not a temperature
+ * (a probe that is not plugged in says -40). */
+gboolean mc_sensor_read (const McSensor *sensor, gdouble *celsius);
+
+gboolean mc_fan_rpm (const McFan *fan, gint *rpm);
+/* In percent, 0..100. */
+gboolean mc_fan_get (const McFan *fan, gint *percent);
+gboolean mc_fan_set (const McFan *fan, gint percent, GError **error);
+/* Who drives the fan: -1 when it cannot be told. */
+gint     mc_fan_enable     (const McFan *fan);
+gboolean mc_fan_set_enable (const McFan *fan, gint value);
+
+/* One line in the journal. */
+void mc_log (const gchar *format, ...) G_GNUC_PRINTF (1, 2);
+void mc_log_quiet (gboolean quiet);
+
+#endif

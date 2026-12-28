@@ -1,0 +1,253 @@
+/* coolingd.c - manzolo-coolingd, the regulator as a service: it runs as
+ * root from boot, with or without the panel. */
+#include <glib-unix.h>
+#include <glib.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include "engine.h"
+
+#define DEFAULT_CONFIG "/etc/manzolo-cooling.conf"
+
+static McEngine *engine;
+static GMainLoop *loop;
+static gchar *config_path;
+
+/* What sd_notify does, without the library: one datagram to systemd. */
+static void
+notify (const gchar *state)
+{
+  const gchar *path = g_getenv ("NOTIFY_SOCKET");
+  struct sockaddr_un address;
+  gsize length;
+  gint fd;
+
+  if (path == NULL || (*path != '/' && *path != '@') || strlen (path) >= sizeof address.sun_path)
+    return;
+  fd = socket (AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (fd < 0)
+    return;
+  memset (&address, 0, sizeof address);
+  address.sun_family = AF_UNIX;
+  length = strlen (path);
+  memcpy (address.sun_path, path, length);
+  if (*path == '@')
+    address.sun_path[0] = '\0';
+  if (sendto (fd, state, strlen (state), MSG_NOSIGNAL, (struct sockaddr *) &address,
+              (socklen_t) (G_STRUCT_OFFSET (struct sockaddr_un, sun_path) + length)) < 0)
+    { /* systemd is not listening: nothing to do about it */ }
+  close (fd);
+}
+
+/* The configuration of the file, or the one for a machine nobody has
+ * described when there is no file. NULL and an error when the file is wrong. */
+static McConfig *
+load_config (const gchar *hwmon_root, gboolean *made_up, GError **error)
+{
+  McInventory *inventory;
+  McConfig *config;
+  gchar *text;
+
+  *made_up = FALSE;
+  if (g_file_test (config_path, G_FILE_TEST_EXISTS))
+    return mc_config_load (config_path, error);
+  inventory = mc_inventory_scan (hwmon_root);
+  text = mc_config_default_text (inventory);
+  config = mc_config_parse (text, error);
+  g_free (text);
+  mc_inventory_free (inventory);
+  *made_up = TRUE;
+  return config;
+}
+
+static gboolean
+on_tick (gpointer data)
+{
+  mc_engine_tick (engine, g_get_monotonic_time () / G_USEC_PER_SEC);
+  notify ("WATCHDOG=1");
+  return G_SOURCE_CONTINUE;
+}
+
+static gboolean
+on_leave (gpointer data)
+{
+  g_main_loop_quit (loop);
+  return G_SOURCE_REMOVE;
+}
+
+static guint tick_source;
+
+static gboolean
+on_reload (gpointer data)
+{
+  const gchar *hwmon_root = data;
+  GError *error = NULL;
+  gboolean made_up;
+  McConfig *config = load_config (hwmon_root, &made_up, &error);
+
+  if (config == NULL)
+    {
+      /* a wrong file does not stop a regulator that works */
+      mc_log ("%s: %s; the configuration of before stays", config_path, error->message);
+      g_clear_error (&error);
+      return G_SOURCE_CONTINUE;
+    }
+  mc_engine_set_config (engine, config);
+  mc_log ("configuration read again: %u channels, %u curves", config->channels->len, config->curves->len);
+  g_source_remove (tick_source);
+  tick_source = g_timeout_add_seconds (config->interval, on_tick, NULL);
+  on_tick (NULL);
+  return G_SOURCE_CONTINUE;
+}
+
+static void
+list (const gchar *hwmon_root)
+{
+  McInventory *inventory = mc_inventory_scan (hwmon_root);
+  guint i;
+
+  g_print ("Sensors\n");
+  for (i = 0; i < inventory->sensors->len; i++)
+    {
+      McSensor *sensor = inventory->sensors->pdata[i];
+      gdouble celsius;
+
+      if (mc_sensor_read (sensor, &celsius))
+        g_print ("  %-34s %6.1f °C  %s\n", sensor->id, celsius, sensor->label != NULL ? sensor->label : "");
+      else
+        g_print ("  %-34s      -     %s\n", sensor->id, sensor->label != NULL ? sensor->label : "");
+    }
+  g_print ("Fans that can be driven\n");
+  for (i = 0; i < inventory->fans->len; i++)
+    {
+      McFan *fan = inventory->fans->pdata[i];
+      gint percent = -1, rpm = -1, enable = mc_fan_enable (fan);
+
+      mc_fan_get (fan, &percent);
+      mc_fan_rpm (fan, &rpm);
+      g_print ("  %-34s %3d %%  %5d rpm  %s%s\n", fan->id, percent, rpm,
+               fan->label != NULL ? fan->label : "",
+               enable >= 0 && enable != 1 ? "  (driven by the firmware)" : "");
+    }
+  mc_inventory_free (inventory);
+}
+
+int
+main (int argc, char **argv)
+{
+  gchar *hwmon_root = NULL;
+  gboolean want_list = FALSE, want_default = FALSE, want_check = FALSE;
+  gboolean want_failsafe = FALSE, want_version = FALSE, dry = FALSE, made_up = FALSE;
+  GOptionEntry entries[] = {
+    { "config", 'c', 0, G_OPTION_ARG_FILENAME, &config_path, "The configuration (default " DEFAULT_CONFIG ")", "FILE" },
+    { "hwmon-root", 0, 0, G_OPTION_ARG_FILENAME, &hwmon_root, "Where the sensors are (default /sys/class/hwmon)", "DIR" },
+    { "list", 'l', 0, G_OPTION_ARG_NONE, &want_list, "Show the sensors and the fans of this machine, and leave", NULL },
+    { "print-config", 0, 0, G_OPTION_ARG_NONE, &want_default, "Write a configuration for this machine, and leave", NULL },
+    { "check", 0, 0, G_OPTION_ARG_NONE, &want_check, "Say whether the configuration is right, and leave", NULL },
+    { "dry-run", 'n', 0, G_OPTION_ARG_NONE, &dry, "Say what would be done, write nothing", NULL },
+    { "failsafe", 0, 0, G_OPTION_ARG_NONE, &want_failsafe, "Put the fans at the safe speed, and leave", NULL },
+    { "version", 0, 0, G_OPTION_ARG_NONE, &want_version, "Show the version, and leave", NULL },
+    { NULL }
+  };
+  GOptionContext *context = g_option_context_new ("- fan and pump regulator");
+  GError *error = NULL;
+  McConfig *config;
+
+  g_option_context_add_main_entries (context, entries, NULL);
+  if (!g_option_context_parse (context, &argc, &argv, &error))
+    {
+      g_printerr ("%s\n", error->message);
+      return 2;
+    }
+  g_option_context_free (context);
+  if (config_path == NULL)
+    config_path = g_strdup (DEFAULT_CONFIG);
+
+  if (want_version)
+    {
+      g_print ("manzolo-coolingd %s\n", APP_VERSION);
+      return 0;
+    }
+  if (want_list)
+    {
+      list (hwmon_root);
+      return 0;
+    }
+  if (want_default)
+    {
+      McInventory *inventory = mc_inventory_scan (hwmon_root);
+      gchar *text = mc_config_default_text (inventory);
+
+      g_print ("%s", text);
+      g_free (text);
+      mc_inventory_free (inventory);
+      return 0;
+    }
+
+  config = load_config (hwmon_root, &made_up, &error);
+  if (want_failsafe)
+    {
+      /* with a wrong file too: this is the last thing that is done */
+      g_clear_error (&error);
+      mc_failsafe_now (config, hwmon_root);
+      return 0;
+    }
+  if (config == NULL)
+    {
+      g_printerr ("%s: %s\n", config_path, error->message);
+      return 1;
+    }
+  if (want_check)
+    {
+      McInventory *inventory = mc_inventory_scan (hwmon_root);
+      gint missing = 0;
+      guint i, j;
+
+      for (i = 0; i < config->channels->len; i++)
+        {
+          McChannel *channel = config->channels->pdata[i];
+
+          if (mc_inventory_fan (inventory, channel->id) == NULL)
+            {
+              g_print ("channel %s: this machine has no such fan\n", channel->id);
+              missing++;
+            }
+        }
+      for (i = 0; i < config->curves->len; i++)
+        {
+          McCurve *curve = config->curves->pdata[i];
+
+          for (j = 0; curve->sensors[j] != NULL; j++)
+            if (mc_inventory_sensor (inventory, curve->sensors[j]) == NULL)
+              {
+                g_print ("curve %s: this machine has no sensor %s\n", curve->name, curve->sensors[j]);
+                missing++;
+              }
+        }
+      g_print ("%s: %u channels, %u curves, %s\n", made_up ? "no file, every fan on the processor" : config_path,
+               config->channels->len, config->curves->len, missing == 0 ? "all found" : "something is missing");
+      return missing == 0 ? 0 : 1;
+    }
+
+  mc_log ("manzolo-coolingd %s: %s, %u channels, %u curves%s", APP_VERSION,
+          made_up ? "no configuration file, every fan follows the processor" : config_path,
+          config->channels->len, config->curves->len, dry ? ", dry run" : "");
+  engine = mc_engine_new (config, hwmon_root, dry);
+  loop = g_main_loop_new (NULL, FALSE);
+  g_unix_signal_add (SIGTERM, on_leave, NULL);
+  g_unix_signal_add (SIGINT, on_leave, NULL);
+  g_unix_signal_add (SIGHUP, on_reload, hwmon_root);
+  on_tick (NULL);
+  tick_source = g_timeout_add_seconds (config->interval, on_tick, NULL);
+  notify ("READY=1");
+  g_main_loop_run (loop);
+
+  notify ("STOPPING=1");
+  mc_engine_failsafe (engine);
+  mc_engine_free (engine);
+  g_main_loop_unref (loop);
+  return 0;
+}

@@ -1,0 +1,94 @@
+/* config.h - what the regulator is told to do: the curves (which sensors,
+ * which speed at which temperature) and the channels (which fan, automatic
+ * on which curves or by hand). /etc/manzolo-cooling.conf, a key file:
+ *
+ *   [daemon]
+ *   interval=5
+ *   profile=quiet
+ *   [curve cpu]
+ *   sensors=coretemp/temp1
+ *   points=50:20 65:45 78:75 85:100
+ *   critical=90
+ *   [channel corsaircpro/pwm1]
+ *   name=Front top
+ *   mode=auto
+ *   curves=cpu
+ *   min=20
+ */
+#ifndef MANZOLO_COOLING_CONFIG_H
+#define MANZOLO_COOLING_CONFIG_H
+
+#include "inventory.h"
+
+typedef struct
+{
+  gint temp;   /* degrees */
+  gint duty;   /* percent */
+} McPoint;
+
+typedef struct
+{
+  gchar  *name;
+  gchar **sensors;    /* the hottest one counts */
+  GArray *points;     /* McPoint, temperatures going up */
+  gint    critical;   /* from here every fan on this curve is at 100; 0: never */
+} McCurve;
+
+typedef struct
+{
+  gchar   *id;        /* the fan, as the inventory calls it */
+  gchar   *name;
+  gboolean manual;
+  gint     manual_duty;
+  gchar  **curves;    /* the one that asks for more counts */
+  gint     min;       /* never slower than this, by hand too */
+  gboolean pump;      /* never stopped, whatever min says */
+} McChannel;
+
+/* How eager the automatic channels are: the curves moved to hotter (quiet)
+ * or to cooler (performance), or everything at full speed. */
+typedef enum
+{
+  MC_PROFILE_QUIET,
+  MC_PROFILE_BALANCED,
+  MC_PROFILE_PERFORMANCE,
+  MC_PROFILE_FULL,
+} McProfile;
+
+const gchar *mc_profile_name  (McProfile profile);
+/* FALSE when there is no profile with that name. */
+gboolean     mc_profile_parse (const gchar *name, McProfile *profile);
+/* By how many degrees the profile moves the curves. */
+gint         mc_profile_shift (McProfile profile);
+
+typedef struct
+{
+  McProfile profile;
+  gint interval;        /* seconds between two looks */
+  gint failsafe;        /* the speed when the regulator cannot see, or leaves */
+  gint down_deadband;   /* slowing down by less than this is not worth it */
+  gint down_delay;      /* seconds a lower speed must last before it is taken */
+  GPtrArray *curves;
+  GPtrArray *channels;
+} McConfig;
+
+/* A pump is never below this, whatever is written. */
+#define MC_PUMP_FLOOR 30
+
+McConfig *mc_config_parse (const gchar *text, GError **error);
+McConfig *mc_config_load  (const gchar *path, GError **error);
+void      mc_config_free  (McConfig *config);
+
+McCurve *mc_config_curve (const McConfig *config, const gchar *name);
+
+/* A configuration for a machine nobody has described yet: every fan that
+ * can be driven follows the processor. */
+gchar *mc_config_default_text (McInventory *inventory);
+
+/* "50:20 65:45": NULL and an error when it is not that. */
+GArray *mc_points_parse (const gchar *text, GError **error);
+/* The speed for a temperature: straight lines between the points, the first
+ * speed below the first point and the last one above the last. */
+gint    mc_points_duty  (const GArray *points, gdouble celsius);
+
+#endif
