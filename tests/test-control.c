@@ -144,6 +144,17 @@ main (int argc, char **argv)
   g_assert_cmpint (written ("pwm6"), ==, MC_PUMP_FLOOR); /* a pump is not stopped */
   ok ("mode corsaircpro/pwm1 auto", 1835);
   g_assert_cmpint (written ("pwm1"), ==, 100);
+  /* given back after a fast speed by hand: down to what the temperature asks at once,
+   * not after the wait that keeps a cooling machine from going up and down */
+  ok ("profile balanced", 1836);
+  g_assert_cmpint (written ("pwm1"), ==, 100);           /* the machine itself slows down later */
+  ok ("manual corsaircpro/pwm1 90", 1836);
+  ok ("mode corsaircpro/pwm1 manual", 1836);
+  g_assert_cmpint (written ("pwm1"), ==, 90);
+  ok ("mode corsaircpro/pwm1 auto", 1837);
+  g_assert_cmpint (written ("pwm1"), ==, 33);
+  ok ("profile full", 1838);
+  g_assert_cmpint (written ("pwm1"), ==, 100);
   ok ("name corsaircpro/pwm1 Davanti in alto", 1840);
   answer = ask ("status", 1840);
   g_assert_nonnull (strstr (answer, "name=Davanti in alto"));

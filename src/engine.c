@@ -393,6 +393,10 @@ tick_channel (McEngine *engine, const McChannel *channel, gint64 now)
       at_once = TRUE;
       state->forced = FALSE;
     }
+  /* a speed given by hand is not the machine cooling down: when the channel
+   * is given back, it goes to what the temperatures ask at once */
+  if (channel->manual)
+    state->forced = TRUE;
 
   if (state->duty < 0 || channel->manual || critical || at_once)
     {
