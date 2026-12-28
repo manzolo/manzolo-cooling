@@ -15,7 +15,7 @@ typedef struct
 {
   Panel     *panel;
   gchar     *id;
-  GtkWidget *row, *name, *detail, *rpm, *level, *percent, *toggle, *scale, *calibrate;
+  GtkWidget *row, *name, *detail, *rpm, *percent, *toggle, *scale, *calibrate;
   GtkWidget *automatic, *menu, *pump_item, *drop_item;
   gchar     *shown_name;
   GtkWidget *picture;
@@ -658,7 +658,7 @@ static Row *
 row_new (Panel *panel, const gchar *id)
 {
   Row *row = g_new0 (Row, 1);
-  GtkWidget *grid = gtk_grid_new (), *names = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
+  GtkWidget *grid = gtk_grid_new (), *names = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
   GtkWidget *automatic = gtk_label_new (_("Automatic"));
   PangoAttrList *bold = pango_attr_list_new ();
   gchar *name;
@@ -672,10 +672,11 @@ row_new (Panel *panel, const gchar *id)
   gtk_widget_set_name (row->row, name);
   g_free (name);
 
-  gtk_grid_set_column_spacing (GTK_GRID (grid), 14);
-  gtk_container_set_border_width (GTK_CONTAINER (grid), 10);
+  gtk_grid_set_column_spacing (GTK_GRID (grid), 12);
+  gtk_container_set_border_width (GTK_CONTAINER (grid), 4);
+  g_object_set (grid, "margin-start", 8, "margin-end", 4, NULL);
   row->picture = gtk_drawing_area_new ();
-  gtk_widget_set_size_request (row->picture, 34, 34);
+  gtk_widget_set_size_request (row->picture, 26, 26);
   gtk_widget_set_valign (row->picture, GTK_ALIGN_CENTER);
   g_signal_connect (row->picture, "draw", G_CALLBACK (on_draw_row), row);
   gtk_grid_attach (GTK_GRID (grid), row->picture, -1, 0, 1, 1);
@@ -691,7 +692,7 @@ row_new (Panel *panel, const gchar *id)
   gtk_box_pack_start (GTK_BOX (names), row->name, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (names), row->detail, FALSE, FALSE, 0);
   gtk_widget_set_hexpand (names, TRUE);
-  gtk_widget_set_size_request (names, 200, -1);
+  gtk_widget_set_size_request (names, 260, -1);
   gtk_grid_attach (GTK_GRID (grid), names, 0, 0, 1, 1);
 
   row->rpm = gtk_label_new (NULL);
@@ -699,18 +700,11 @@ row_new (Panel *panel, const gchar *id)
   gtk_label_set_width_chars (GTK_LABEL (row->rpm), 13);
   gtk_grid_attach (GTK_GRID (grid), row->rpm, 1, 0, 1, 1);
 
-  row->level = gtk_level_bar_new_for_interval (0, 100);
-  gtk_widget_set_size_request (row->level, 130, -1);
-  gtk_widget_set_valign (row->level, GTK_ALIGN_CENTER);
-  /* no colours of its own for "low" and "high": slow is not bad */
-  gtk_level_bar_remove_offset_value (GTK_LEVEL_BAR (row->level), GTK_LEVEL_BAR_OFFSET_LOW);
-  gtk_level_bar_remove_offset_value (GTK_LEVEL_BAR (row->level), GTK_LEVEL_BAR_OFFSET_HIGH);
-  gtk_level_bar_remove_offset_value (GTK_LEVEL_BAR (row->level), GTK_LEVEL_BAR_OFFSET_FULL);
-  gtk_grid_attach (GTK_GRID (grid), row->level, 2, 0, 1, 1);
+  /* one bar says the speed and takes it: filled to where the fan is, with a
+   * handle only when the speed is given by hand */
   row->percent = gtk_label_new (NULL);
   gtk_label_set_xalign (GTK_LABEL (row->percent), 1);
   gtk_label_set_width_chars (GTK_LABEL (row->percent), 5);
-  gtk_grid_attach (GTK_GRID (grid), row->percent, 3, 0, 1, 1);
 
   row->automatic = automatic;
   gtk_grid_attach (GTK_GRID (grid), automatic, 4, 0, 1, 1);
@@ -721,10 +715,13 @@ row_new (Panel *panel, const gchar *id)
 
   row->scale = gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, 0, 100, 1);
   no_wheel (row->scale);
-  gtk_scale_set_value_pos (GTK_SCALE (row->scale), GTK_POS_RIGHT);
-  gtk_widget_set_size_request (row->scale, 190, -1);
+  gtk_scale_set_draw_value (GTK_SCALE (row->scale), FALSE);
+  gtk_style_context_add_class (gtk_widget_get_style_context (row->scale), "mc-bar");
+  gtk_widget_set_size_request (row->scale, 240, -1);
+  gtk_widget_set_valign (row->scale, GTK_ALIGN_CENTER);
   g_signal_connect (row->scale, "value-changed", G_CALLBACK (on_scale), row);
-  gtk_grid_attach (GTK_GRID (grid), row->scale, 6, 0, 1, 1);
+  gtk_grid_attach (GTK_GRID (grid), row->scale, 2, 0, 1, 1);
+  gtk_grid_attach (GTK_GRID (grid), row->percent, 3, 0, 1, 1);
   row->menu = row_menu (row);
   gtk_grid_attach (GTK_GRID (grid), row->menu, 7, 0, 1, 1);
 
@@ -809,13 +806,13 @@ row_fill (Row *row, GKeyFile *status, const gchar *group)
   gtk_label_set_text (GTK_LABEL (row->name), text);
   g_free (text);
 
+  /* why it turns as it does; what the system calls it is said when the pointer stops on the name */
   if (!present)
     text = g_strdup (_("not found: is it plugged in?"));
-  else if (*reason != '\0')
-    text = g_strdup_printf ("%s · %s", row->id, reason);
   else
-    text = g_strdup (row->id);
+    text = g_strdup (reason);
   gtk_label_set_text (GTK_LABEL (row->detail), text);
+  gtk_widget_set_tooltip_text (row->name, row->id);
   g_free (text);
 
   if (g_key_file_has_key (status, group, "rpm", NULL))
@@ -825,7 +822,6 @@ row_fill (Row *row, GKeyFile *status, const gchar *group)
   gtk_label_set_text (GTK_LABEL (row->rpm), text);
   g_free (text);
 
-  gtk_level_bar_set_value (GTK_LEVEL_BAR (row->level), CLAMP (duty, 0, 100));
   text = duty >= 0 ? g_strdup_printf ("%d%%", duty) : g_strdup ("–");
   gtk_label_set_text (GTK_LABEL (row->percent), text);
   g_free (text);
@@ -833,9 +829,10 @@ row_fill (Row *row, GKeyFile *status, const gchar *group)
   if (!busy)
     {
       gtk_switch_set_state (GTK_SWITCH (row->toggle), !manual);
-      gtk_range_set_range (GTK_RANGE (row->scale), min, 100);
+      /* by hand: from its slowest speed; by itself: the whole bar, filled to where it is */
+      gtk_range_set_range (GTK_RANGE (row->scale), manual ? min : 0, 100);
       gtk_range_set_value (GTK_RANGE (row->scale),
-                           manual ? g_key_file_get_integer (status, group, "manual", NULL) : MAX (duty, min));
+                           manual ? g_key_file_get_integer (status, group, "manual", NULL) : CLAMP (duty, 0, 100));
     }
   gtk_check_menu_item_set_active (GTK_CHECK_MENU_ITEM (row->pump_item), pump);
   gtk_widget_set_sensitive (row->pump_item, row->panel->may_write);
@@ -1450,7 +1447,20 @@ fill_lights (Panel *panel, GKeyFile *status)
     }
   if (g_strcmp0 (key->str, panel->lights_key) != 0)
     {
+      GHashTable *pages = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+      GtkWidget *book = gtk_notebook_new ();
+      gint shown_page = 0;
+      {
+        GList *old = gtk_container_get_children (GTK_CONTAINER (panel->lights));
+
+        /* the tab that was open stays open when the page is made again */
+        if (old != NULL && GTK_IS_NOTEBOOK (old->data))
+          shown_page = gtk_notebook_get_current_page (GTK_NOTEBOOK (old->data));
+        g_list_free (old);
+      }
+
       empty (panel->lights);
+      gtk_widget_set_name (book, "lights-book");
       for (i = 0; groups[i] != NULL; i++)
         {
           Light *light = g_new0 (Light, 1);
@@ -1483,6 +1493,7 @@ fill_lights (Panel *panel, GKeyFile *status)
           light->id = g_strdup (groups[i] + strlen ("light "));
           light->shown = g_strdup (shown);
           gtk_style_context_add_class (gtk_widget_get_style_context (card), "mc-card");
+          gtk_style_context_add_class (gtk_widget_get_style_context (card), "mc-line");
           g_object_set_data_full (G_OBJECT (card), "light", light, light_free);
           for (j = 0; icon != NULL && j < G_N_ELEMENTS (icon_ids); j++)
             if (strcmp (icon, icon_ids[j]) == 0)
@@ -1550,6 +1561,7 @@ fill_lights (Panel *panel, GKeyFile *status)
           gtk_scale_set_value_pos (GTK_SCALE (light->brightness), GTK_POS_RIGHT);
           g_signal_connect (light->brightness, "format-value", G_CALLBACK (on_brightness_shown), NULL);
           gtk_widget_set_size_request (light->brightness, 170, -1);
+          gtk_style_context_add_class (gtk_widget_get_style_context (light->brightness), "mc-bar");
           no_wheel (light->brightness);
           no_wheel (light->mode);
           no_wheel (light->speed);
@@ -1609,7 +1621,27 @@ fill_lights (Panel *panel, GKeyFile *status)
           g_free (module);
           g_free (where);
           g_free (given);
-          gtk_box_pack_start (GTK_BOX (panel->lights), card, FALSE, FALSE, 0);
+          /* a tab for each device: its lights together, and no long page to go down */
+          {
+            const gchar *id = groups[i] + strlen ("light ");
+            gsize length = strcspn (id, "@/");
+            gchar *device = g_strndup (id, length);
+            GtkWidget *page = g_hash_table_lookup (pages, device);
+
+            if (page == NULL)
+              {
+                gchar *said = memory ? g_strdup (_("Memory"))
+                              : label != NULL ? g_strndup (label, strcspn (label, ",")) : g_strdup (device);
+
+                page = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
+                g_object_set (page, "margin", 10, NULL);
+                gtk_notebook_append_page (GTK_NOTEBOOK (book), page, gtk_label_new (said));
+                g_hash_table_insert (pages, g_strdup (device), page);
+                g_free (said);
+              }
+            gtk_box_pack_start (GTK_BOX (page), card, FALSE, FALSE, 0);
+            g_free (device);
+          }
           g_free (name);
           g_free (markup);
           g_free (speed);
@@ -1618,7 +1650,12 @@ fill_lights (Panel *panel, GKeyFile *status)
           g_free (mode);
           g_free (label);
         }
+      gtk_notebook_set_show_tabs (GTK_NOTEBOOK (book), gtk_notebook_get_n_pages (GTK_NOTEBOOK (book)) > 1);
+      gtk_notebook_set_show_border (GTK_NOTEBOOK (book), FALSE);
+      gtk_box_pack_start (GTK_BOX (panel->lights), book, TRUE, TRUE, 0);
       gtk_widget_show_all (panel->lights);
+      gtk_notebook_set_current_page (GTK_NOTEBOOK (book), shown_page);
+      g_hash_table_destroy (pages);
       g_free (panel->lights_key);
       panel->lights_key = g_strdup (key->str);
     }
@@ -2629,7 +2666,22 @@ mc_panel_new (GtkApplication *app)
         ".mc-card { border-radius: 12px; border: 1px solid alpha(@theme_fg_color, 0.14);"
         "           background-color: alpha(@theme_fg_color, 0.045); padding: 14px; }"
         ".mc-card.warm { border-color: alpha(#e5a50a, 0.9); background-color: alpha(#e5a50a, 0.07); }"
-        ".mc-card.hot { border-color: #ed333b; background-color: alpha(#ed333b, 0.12); }", -1, NULL);
+        ".mc-card.hot { border-color: #ed333b; background-color: alpha(#ed333b, 0.12); }"
+        /* a line of a list, not a box to itself */
+        ".mc-card.mc-line { padding: 4px 10px; border-radius: 8px; }"
+        /* the sliders: a thin bar that fills, a small handle only where a hand may take it.
+         * One that cannot be moved (a fan that drives itself) is then simply the bar of its speed. */
+        "scale.mc-bar { padding: 0; }"
+        "scale.mc-bar trough { min-height: 6px; border-radius: 3px; border: none;"
+        "                      background-color: alpha(@theme_fg_color, 0.16); }"
+        "scale.mc-bar highlight { min-height: 6px; border-radius: 3px; border: none; background-image: none;"
+        "                         background-color: @theme_selected_bg_color; }"
+        "scale.mc-bar slider { min-width: 12px; min-height: 12px; margin: -4px; border-radius: 7px; border: none;"
+        "                      box-shadow: none; background-image: none; background-color: @theme_fg_color; }"
+        "scale.mc-bar:disabled highlight { background-color: #2ec27e; }"
+        "scale.mc-bar:disabled slider { min-width: 0; min-height: 0; margin: 0; background-color: transparent; }"
+        "scale.mc-bar value { margin-left: 8px; }"
+        "scale.mc-bar:disabled { opacity: 1; }", -1, NULL);
     gtk_style_context_add_provider_for_screen (gdk_screen_get_default (), GTK_STYLE_PROVIDER (css),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref (css);

@@ -271,7 +271,10 @@ on_step (gpointer data)
       CHECK (children (named ("more")) == 4);
       CHECK (named ("more-memory-on") != NULL);
       /* the two channels of the lights, as their device has them; one is given a colour */
-      CHECK (children (named ("lights")) == 4);
+      /* a tab for each of the two devices, two lights in each */
+      CHECK (gtk_notebook_get_n_pages (GTK_NOTEBOOK (named ("lights-book"))) == 2);
+      CHECK (children (gtk_notebook_get_nth_page (GTK_NOTEBOOK (named ("lights-book")), 0)) == 2);
+      CHECK (children (gtk_notebook_get_nth_page (GTK_NOTEBOOK (named ("lights-book")), 1)) == 2);
       CHECK (!in_file ("[light "));
       snapshot ("08-other-hardware.png");
       gtk_combo_box_set_active_id (GTK_COMBO_BOX (named ("light-corsair-lnp@FAKE01/led2")), "rainbow");

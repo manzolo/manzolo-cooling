@@ -45,7 +45,9 @@ restart.
   Commander Pro. An effect (one colour, rainbow, breathing, ...), one or two
   colours, a speed, a brightness; the device runs it by itself and the
   regulator tells it again at every start. A light nobody has set is not
-  touched. Each channel can be given a name, a drawing and its number of LEDs: a strip told of many more LEDs than it has may leave a part of itself deaf, so a channel nobody has counted is taken to have 40. The memory with lights (Corsair Vengeance RGB Pro, DDR4, Intel boards) is looked for only when you ask under "Other hardware"; each module is then a light of its own, whose effect is saved in the module and written again only when it changes. One button turns every light off, and on again as it was. The lights of the board are not driven.
+  touched. Each channel can be given a name, a drawing and its number of LEDs: a strip told of many more LEDs than it has may leave a part of itself deaf, so a channel nobody has counted is taken to have 40. The memory with lights (Corsair Vengeance RGB Pro, DDR4, Intel boards) is looked for only when you ask under "Other hardware"; each module is then a light of its own, whose effect is saved in the module and written again only when it changes. The brightness of an effect with colours of yours is given by dimming the colours, as these devices take their own brightness as on or off. A tab for each device, a line for each light; one button turns every light off, and on again as it was. The lights of the board are not driven.
+
+  ![The lights of each device](docs/lights.png)
 - **NVIDIA**: temperature, fan, watts and load of each card, read through
   the library of the driver when there is one.
 - **Other hardware**: the regulator itself, on and off with a button; what
