@@ -125,6 +125,12 @@ fake_machine (void)
       g_assert_cmpint (g_mkdir_with_parents (lnp, 0755), ==, 0);
       g_assert_cmpint (g_mkdir_with_parents (cpro, 0755), ==, 0);
       g_assert_true (g_file_set_contents (node, "", 0, NULL));
+      {
+        gchar *other = g_build_filename (dev, "hidraw3", NULL);
+
+        g_assert_true (g_file_set_contents (other, "", 0, NULL));
+        g_free (other);
+      }
       g_assert_true (g_file_set_contents (lnp_file, "DRIVER=hid-generic\nHID_ID=0003:00001B1C:00000C0B\n"
                                           "HID_NAME=Corsair Lighting Node PRO\nHID_UNIQ=FAKE01\n", -1, NULL));
       g_assert_true (g_file_set_contents (cpro_file, "DRIVER=corsair-cpro\nHID_ID=0003:00001B1C:00000C10\n"

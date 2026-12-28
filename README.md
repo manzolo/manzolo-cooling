@@ -40,12 +40,12 @@ restart.
   points.
 
   ![A curve, its points to drag](docs/curves.png)
-- **Lights**, when the machine has some that can be driven: for now the
-  two channels of a Corsair Lighting Node Pro. An effect (one colour,
-  rainbow, breathing, ...), one or two colours, a speed, a brightness; the device runs it
-  by itself and the regulator tells it again at every start. A light nobody
-  has set is not touched. The lights of a Commander Pro, of the board and
-  of the memory are not driven.
+- **Lights**, when the machine has some that can be driven: the two
+  channels of a Corsair Lighting Node Pro and the two of a Corsair
+  Commander Pro. An effect (one colour, rainbow, breathing, ...), one or two
+  colours, a speed, a brightness; the device runs it by itself and the
+  regulator tells it again at every start. A light nobody has set is not
+  touched. The lights of the board and of the memory are not driven.
 - **NVIDIA**: temperature, fan, watts and load of each card, read through
   the library of the driver when there is one.
 - **Other hardware**: the regulator itself, on and off with a button; what
@@ -126,7 +126,7 @@ An example with a Commander Pro and a water loop is in
 A Debian package (Debian 13, Ubuntu 26.04 and newer), built by `make deb`:
 
 ```sh
-sudo apt install ./manzolo-cooling_0.4.0_amd64.deb
+sudo apt install ./manzolo-cooling_0.5.0_amd64.deb
 ```
 
 The panel is in the menu as "Manzolo Cooling". The package neither enables

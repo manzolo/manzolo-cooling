@@ -39,12 +39,15 @@ main (void)
   /* --- the Lighting Node Pro has two channels; the Commander Pro, which
    *     the kernel talks to for the fans, is not taken --- */
   ports = mc_lights_scan ();
-  g_assert_cmpuint (ports->len, ==, 2);
+  g_assert_cmpuint (ports->len, ==, 4);
+  /* the Commander Pro says no serial number: named by its kind alone */
+  g_assert_cmpstr (((McLightPort *) ports->pdata[0])->id, ==, "corsair-cpro/led1");
+  g_assert_true (g_str_has_suffix (((McLightPort *) ports->pdata[1])->node, "/hidraw3"));
   port = mc_lights_find (ports, "corsair-lnp@FAKE01/led2");
   g_assert_nonnull (port);
   g_assert_cmpint (port->channel, ==, 1);
   g_assert_cmpstr (port->node, ==, node);
-  g_assert_cmpstr (((McLightPort *) ports->pdata[0])->id, ==, "corsair-lnp@FAKE01/led1");
+  g_assert_cmpstr (((McLightPort *) ports->pdata[2])->id, ==, "corsair-lnp@FAKE01/led1");
   g_assert_null (mc_lights_find (ports, "corsair-lnp@FAKE01/led3"));
 
   /* --- what the file may say --- */
@@ -77,7 +80,7 @@ main (void)
   /* a rainbow has colours of its own; off is a fixed black */
   config = mc_config_parse ("[light corsair-lnp@FAKE01/led1]\nmode=rainbow\n[light corsair-lnp@FAKE01/led2]\nmode=off\ncolor=#ff0000\n", &error);
   g_assert_no_error (error);
-  g_assert_true (mc_light_apply (ports->pdata[0], config->lights->pdata[0], &error));
+  g_assert_true (mc_light_apply (ports->pdata[2], config->lights->pdata[0], &error));
   bytes = written (&length);
   g_assert_cmpint (bytes[195 + 2], ==, 0x00);     /* the first channel */
   g_assert_cmpint (bytes[195 + 5], ==, 0x00);     /* rainbow */

@@ -1,7 +1,6 @@
 /* lights.h - the lights that can be driven from here, one module for each
  * kind of device as for the sensors. For now: the two channels of a Corsair
- * Lighting Node Pro, a USB device of its own that nothing else here talks
- * to. The device runs the effect by itself once it is told.
+ * Lighting Node Pro and the two of a Corsair Commander Pro. The device runs the effect by itself once it is told.
  *
  * The protocol is the one the liquidctl project documents for the Corsair
  * Commander Pro and Lighting Node Pro, with the brightness (0x39) that the

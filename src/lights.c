@@ -54,7 +54,14 @@ mc_lights_scan (void)
   GDir *dir = g_dir_open (folder, 0, NULL);
   GPtrArray *names = g_ptr_array_new_with_free_func (g_free);
   const gchar *name;
-  guint i;
+  /* vendor 1b1c. The Commander Pro is the device the kernel reads the fans
+   * from: the two talk on the same line, and a reading of the kernel may go
+   * wrong in the moment a light is told. The speeds are not touched. */
+  static const struct { const gchar *hid, *name, *label; } kinds[] = {
+    { ":00001B1C:00000C0B", "corsair-lnp", "Corsair Lighting Node Pro" },
+    { ":00001B1C:00000C10", "corsair-cpro", "Corsair Commander Pro" },
+  };
+  guint i, kind;
   gint channel;
 
   while (dir != NULL && (name = g_dir_read_name (dir)) != NULL)
@@ -74,19 +81,23 @@ mc_lights_scan (void)
           serial = value_of (uevent, "HID_UNIQ");
           model = value_of (uevent, "HID_NAME");
         }
-      /* a Corsair Lighting Node Pro: vendor 1b1c, product 0c0b */
-      if (hid != NULL && g_str_has_suffix (hid, ":00001B1C:00000C0B"))
-        for (channel = 0; channel < 2; channel++)
-          {
-            McLightPort *port = g_new0 (McLightPort, 1);
+      for (kind = 0; hid != NULL && kind < G_N_ELEMENTS (kinds); kind++)
+        if (g_str_has_suffix (hid, kinds[kind].hid))
+          for (channel = 0; channel < 2; channel++)
+            {
+              McLightPort *port = g_new0 (McLightPort, 1);
 
-            port->id = g_strdup_printf ("corsair-lnp@%s/led%d",
-                                        serial != NULL && *serial != '\0' ? serial : (gchar *) names->pdata[i], channel + 1);
-            port->label = g_strdup_printf ("%s, channel %d", model != NULL ? model : "Corsair Lighting Node Pro", channel + 1);
-            port->node = g_build_filename (dev, names->pdata[i], NULL);
-            port->channel = channel;
-            g_ptr_array_add (ports, port);
-          }
+              /* without a serial number the name is the kind alone: the
+               * number of the file changes from a start to the next */
+              if (serial != NULL && *serial != '\0')
+                port->id = g_strdup_printf ("%s@%s/led%d", kinds[kind].name, serial, channel + 1);
+              else
+                port->id = g_strdup_printf ("%s/led%d", kinds[kind].name, channel + 1);
+              port->label = g_strdup_printf ("%s, channel %d", model != NULL ? model : kinds[kind].label, channel + 1);
+              port->node = g_build_filename (dev, names->pdata[i], NULL);
+              port->channel = channel;
+              g_ptr_array_add (ports, port);
+            }
       g_free (model);
       g_free (serial);
       g_free (hid);

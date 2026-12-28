@@ -270,7 +270,7 @@ on_step (gpointer data)
     case 12:  /* the regulator, the fan of the board, the SATA disk nobody reads */
       CHECK (children (named ("more")) == 3);
       /* the two channels of the lights, as their device has them; one is given a colour */
-      CHECK (children (named ("lights")) == 2);
+      CHECK (children (named ("lights")) == 4);
       CHECK (!in_file ("[light "));
       snapshot ("08-other-hardware.png");
       gtk_combo_box_set_active_id (GTK_COMBO_BOX (named ("light-corsair-lnp@FAKE01/led2")), "rainbow");
