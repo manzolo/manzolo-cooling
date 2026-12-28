@@ -77,6 +77,7 @@ typedef enum
   KIND_OTHER,
   KIND_PUMP,      /* only a drawing: no sensor is of this kind */
   KIND_LIGHT,
+  KIND_STRIP,
 } Kind;
 
 static const gchar *const kind_names[] = {
@@ -237,6 +238,15 @@ draw_kind (cairo_t *cr, Kind kind, gdouble size)
       cairo_curve_to (cr, 34, 18, 34, 22, 38, 22);
       cairo_curve_to (cr, 42, 22, 42, 18, 38, 12);
       cairo_fill (cr);
+      break;
+    case KIND_STRIP:
+      cairo_rectangle (cr, 4, 16, 36, 12);
+      cairo_stroke (cr);
+      for (i = 0; i < 4; i++)
+        {
+          cairo_arc (cr, 9.5 + i * 8.3, 22, 2.4, 0, 2 * G_PI);
+          cairo_fill (cr);
+        }
       break;
     case KIND_LIGHT:
       cairo_arc (cr, 22, 22, 8, 0, 2 * G_PI);
@@ -1158,6 +1168,7 @@ typedef struct
 {
   Panel     *panel;
   gchar     *id;
+  gchar     *shown;
   GtkWidget *mode, *first, *second, *speed, *brightness;
   guint      soon;     /* the brightness is told when the hand has stopped */
 } Light;
@@ -1170,6 +1181,7 @@ light_free (gpointer data)
   if (light->soon != 0)
     g_source_remove (light->soon);
   g_free (light->id);
+  g_free (light->shown);
   g_free (light);
 }
 
@@ -1242,6 +1254,63 @@ on_light (GtkWidget *widget, gpointer data)
   g_free (first);
 }
 
+static const gchar *const icon_ids[] = { "light", "fan", "strip", "pump", "memory", "board", "gpu", "cpu" };
+static const Kind icon_kinds[] = { KIND_LIGHT, KIND_CONTROLLER, KIND_STRIP, KIND_PUMP, KIND_MEMORY, KIND_BOARD, KIND_GPU, KIND_CPU };
+static const gchar *const icon_names[] = {
+  N_("Lights"), N_("Fans"), N_("Strip of lights"), N_("Pump or reservoir"), N_("Memory"), N_("Motherboard"),
+  N_("Video card"), N_("Processor"),
+};
+
+static void
+on_light_icon (GtkButton *button, gpointer data)
+{
+  Light *light = data;
+  Panel *panel = light->panel;
+  gchar *line = g_strdup_printf ("light-icon %s %s", light->id, (const gchar *) g_object_get_data (G_OBJECT (button), "icon"));
+
+  /* the answer makes the page again, and this light with it */
+  tell (panel, line);
+  g_free (line);
+}
+
+static void
+on_light_rename (GtkButton *button, gpointer data)
+{
+  Light *light = data;
+  GtkWidget *dialog = gtk_dialog_new_with_buttons (_("Rename"), GTK_WINDOW (light->panel->window),
+                                                   GTK_DIALOG_MODAL | GTK_DIALOG_USE_HEADER_BAR,
+                                                   _("_Cancel"), GTK_RESPONSE_CANCEL,
+                                                   _("_Rename"), GTK_RESPONSE_OK, NULL);
+  GtkWidget *entry = gtk_entry_new ();
+  gchar *line = NULL;
+
+  gtk_widget_set_name (dialog, "rename");
+  gtk_entry_set_text (GTK_ENTRY (entry), light->shown);
+  gtk_entry_set_max_length (GTK_ENTRY (entry), 60);
+  gtk_entry_set_activates_default (GTK_ENTRY (entry), TRUE);
+  g_object_set (entry, "margin", 14, NULL);
+  gtk_container_add (GTK_CONTAINER (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), entry);
+  gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+  gtk_widget_show_all (dialog);
+  if (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK)
+    line = g_strdup_printf ("light-name %s %s", light->id, gtk_entry_get_text (GTK_ENTRY (entry)));
+  gtk_widget_destroy (dialog);
+  /* the answer makes the page again, and this light with it: nothing of it is touched after */
+  if (line != NULL)
+    {
+      Panel *panel = light->panel;
+
+      tell (panel, line);
+      g_free (line);
+    }
+}
+
+static gchar *
+on_brightness_shown (GtkScale *scale, gdouble value, gpointer data)
+{
+  return g_strdup_printf ("%d%%", (gint) value);
+}
+
 static gboolean
 on_brightness_soon (gpointer data)
 {
@@ -1280,9 +1349,17 @@ fill_lights (Panel *panel, GKeyFile *status)
       gchar *second = g_key_file_get_string (status, groups[i], "color2", NULL);
       gchar *speed = g_key_file_get_string (status, groups[i], "speed", NULL);
 
-      g_string_append_printf (key, "%s %s %s %s %s %d|", groups[i], mode != NULL ? mode : "", first != NULL ? first : "",
-                              second != NULL ? second : "", speed != NULL ? speed : "",
-                              g_key_file_get_integer (status, groups[i], "brightness", NULL));
+      {
+        gchar *name = g_key_file_get_string (status, groups[i], "name", NULL);
+
+        g_string_append_printf (key, "%s %s %s %s %s %d %s|", groups[i], mode != NULL ? mode : "", first != NULL ? first : "",
+                                second != NULL ? second : "", speed != NULL ? speed : "",
+                                g_key_file_get_integer (status, groups[i], "brightness", NULL), name != NULL ? name : "");
+        g_free (name);
+        name = g_key_file_get_string (status, groups[i], "icon", NULL);
+        g_string_append_printf (key, "%s|", name != NULL ? name : "");
+        g_free (name);
+      }
       g_free (speed);
       g_free (second);
       g_free (first);
@@ -1296,27 +1373,73 @@ fill_lights (Panel *panel, GKeyFile *status)
           Light *light = g_new0 (Light, 1);
           GtkWidget *card = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14), *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
           GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10), *title = gtk_label_new (NULL);
-          GtkWidget *picture = picture_of (KIND_LIGHT, 40);
+          gchar *icon = g_key_file_get_string (status, groups[i], "icon", NULL);
+          Kind kind = KIND_LIGHT;
+          GtkWidget *picture, *chooser = gtk_menu_button_new (), *popover, *icons = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 2);
+          gchar *chooser_name = g_strconcat ("light-icon-", groups[i] + strlen ("light "), NULL);
           gchar *label = g_key_file_get_string (status, groups[i], "label", NULL);
           gchar *mode = g_key_file_get_string (status, groups[i], "mode", NULL);
           gchar *first = g_key_file_get_string (status, groups[i], "color", NULL);
           gchar *second = g_key_file_get_string (status, groups[i], "color2", NULL);
           gchar *speed = g_key_file_get_string (status, groups[i], "speed", NULL);
-          gchar *markup = g_markup_printf_escaped ("<span size=\"large\" weight=\"bold\">%s</span>",
-                                                   label != NULL ? label : groups[i] + strlen ("light "));
+          gchar *given = g_key_file_get_string (status, groups[i], "name", NULL);
+          const gchar *shown = given != NULL ? given : label != NULL ? label : groups[i] + strlen ("light ");
+          gchar *markup = g_markup_printf_escaped ("<span size=\"large\" weight=\"bold\">%s</span>", shown);
+          GtkWidget *heading = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+          GtkWidget *rename = gtk_button_new_from_icon_name ("document-edit-symbolic", GTK_ICON_SIZE_BUTTON);
+          GtkWidget *dimmer = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+          gchar *where = g_strdup_printf ("%s\n%s", label != NULL ? label : "", groups[i] + strlen ("light "));
+          gchar *rename_name = g_strconcat ("light-rename-", groups[i] + strlen ("light "), NULL);
           gchar *name = g_strconcat ("light-", groups[i] + strlen ("light "), NULL);
           GdkRGBA colour;
 
           light->panel = panel;
           light->id = g_strdup (groups[i] + strlen ("light "));
+          light->shown = g_strdup (shown);
           gtk_style_context_add_class (gtk_widget_get_style_context (card), "mc-card");
           g_object_set_data_full (G_OBJECT (card), "light", light, light_free);
-          gtk_widget_set_valign (picture, GTK_ALIGN_START);
-          gtk_box_pack_start (GTK_BOX (card), picture, FALSE, FALSE, 0);
+          for (j = 0; icon != NULL && j < G_N_ELEMENTS (icon_ids); j++)
+            if (strcmp (icon, icon_ids[j]) == 0)
+              kind = icon_kinds[j];
+          picture = picture_of (kind, 40);
+          gtk_container_add (GTK_CONTAINER (chooser), picture);
+          gtk_button_set_relief (GTK_BUTTON (chooser), GTK_RELIEF_NONE);
+          gtk_widget_set_name (chooser, chooser_name);
+          gtk_widget_set_tooltip_text (chooser, _("Choose the drawing"));
+          gtk_widget_set_sensitive (chooser, panel->may_write && !panel->only_looking);
+          popover = gtk_popover_new (chooser);
+          g_object_set (icons, "margin", 8, NULL);
+          for (j = 0; j < G_N_ELEMENTS (icon_ids); j++)
+            {
+              GtkWidget *one = gtk_button_new ();
+
+              gtk_container_add (GTK_CONTAINER (one), picture_of (icon_kinds[j], 36));
+              gtk_button_set_relief (GTK_BUTTON (one), GTK_RELIEF_NONE);
+              gtk_widget_set_tooltip_text (one, _(icon_names[j]));
+              g_object_set_data (G_OBJECT (one), "icon", (gpointer) icon_ids[j]);
+              g_signal_connect (one, "clicked", G_CALLBACK (on_light_icon), light);
+              gtk_box_pack_start (GTK_BOX (icons), one, FALSE, FALSE, 0);
+            }
+          gtk_container_add (GTK_CONTAINER (popover), icons);
+          gtk_widget_show_all (icons);
+          gtk_menu_button_set_popover (GTK_MENU_BUTTON (chooser), popover);
+          gtk_widget_set_valign (chooser, GTK_ALIGN_START);
+          gtk_box_pack_start (GTK_BOX (card), chooser, FALSE, FALSE, 0);
+          g_free (chooser_name);
+          g_free (icon);
           gtk_label_set_markup (GTK_LABEL (title), markup);
           gtk_label_set_xalign (GTK_LABEL (title), 0);
-          gtk_widget_set_tooltip_text (title, light->id);
-          gtk_box_pack_start (GTK_BOX (box), title, FALSE, FALSE, 0);
+          gtk_widget_set_tooltip_text (title, where);
+          gtk_box_pack_start (GTK_BOX (heading), title, FALSE, FALSE, 0);
+          gtk_widget_set_name (rename, rename_name);
+          gtk_button_set_relief (GTK_BUTTON (rename), GTK_RELIEF_NONE);
+          gtk_widget_set_tooltip_text (rename, _("Rename"));
+          gtk_widget_set_sensitive (rename, panel->may_write && !panel->only_looking);
+          g_signal_connect (rename, "clicked", G_CALLBACK (on_light_rename), light);
+          gtk_box_pack_start (GTK_BOX (heading), rename, FALSE, FALSE, 0);
+          if (given != NULL && label != NULL)
+            gtk_box_pack_start (GTK_BOX (heading), dim_label (label), FALSE, FALSE, 6);
+          gtk_box_pack_start (GTK_BOX (box), heading, FALSE, FALSE, 0);
 
           light->mode = gtk_combo_box_text_new ();
           gtk_widget_set_name (light->mode, name);
@@ -1337,8 +1460,9 @@ fill_lights (Panel *panel, GKeyFile *status)
             gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (light->speed), speed_ids[j], _(speed_names[j]));
           gtk_combo_box_set_active_id (GTK_COMBO_BOX (light->speed), speed != NULL ? speed : "medium");
           light->brightness = gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, 0, 100, 5);
-          gtk_scale_set_draw_value (GTK_SCALE (light->brightness), FALSE);
-          gtk_widget_set_size_request (light->brightness, 160, -1);
+          gtk_scale_set_value_pos (GTK_SCALE (light->brightness), GTK_POS_RIGHT);
+          g_signal_connect (light->brightness, "format-value", G_CALLBACK (on_brightness_shown), NULL);
+          gtk_widget_set_size_request (light->brightness, 260, -1);
           gtk_widget_set_tooltip_text (light->brightness, _("Brightness"));
           gtk_range_set_value (GTK_RANGE (light->brightness), mode != NULL
                                ? g_key_file_get_integer (status, groups[i], "brightness", NULL) : 100);
@@ -1352,8 +1476,13 @@ fill_lights (Panel *panel, GKeyFile *status)
           gtk_box_pack_start (GTK_BOX (row), light->first, FALSE, FALSE, 0);
           gtk_box_pack_start (GTK_BOX (row), light->second, FALSE, FALSE, 0);
           gtk_box_pack_start (GTK_BOX (row), light->speed, FALSE, FALSE, 0);
-          gtk_box_pack_start (GTK_BOX (row), light->brightness, FALSE, FALSE, 0);
+          gtk_box_pack_start (GTK_BOX (dimmer), dim_label (_("Brightness")), FALSE, FALSE, 0);
+          gtk_box_pack_start (GTK_BOX (dimmer), light->brightness, FALSE, FALSE, 0);
           gtk_box_pack_start (GTK_BOX (box), row, FALSE, FALSE, 0);
+          gtk_box_pack_start (GTK_BOX (box), dimmer, FALSE, FALSE, 0);
+          g_free (rename_name);
+          g_free (where);
+          g_free (given);
           gtk_box_pack_start (GTK_BOX (card), box, TRUE, TRUE, 0);
           gtk_box_pack_start (GTK_BOX (panel->lights), card, FALSE, FALSE, 0);
           g_free (name);

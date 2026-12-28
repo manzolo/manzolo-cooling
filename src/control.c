@@ -175,8 +175,12 @@ lights (GKeyFile *file, const McConfig *config)
       gchar *group = g_strconcat ("light ", port->id, NULL);
 
       g_key_file_set_string (file, group, "label", port->label);
-      g_key_file_set_boolean (file, group, "set", light != NULL);
-      if (light != NULL)
+      g_key_file_set_boolean (file, group, "set", light != NULL && light->mode >= 0);
+      if (light != NULL && light->name != NULL)
+        g_key_file_set_string (file, group, "name", light->name);
+      if (light != NULL && light->icon != NULL)
+        g_key_file_set_string (file, group, "icon", light->icon);
+      if (light != NULL && light->mode >= 0)
         {
           gchar *first = g_strdup_printf ("#%02x%02x%02x", light->color[0], light->color[1], light->color[2]);
           gchar *second = g_strdup_printf ("#%02x%02x%02x", light->color2[0], light->color2[1], light->color2[2]);
@@ -222,7 +226,7 @@ light_command (McEngine *engine, const gchar *path, const gchar *id, const gchar
           const McLight *light = light_of (mc_engine_config (engine), id);
           GError *error = NULL;
 
-          if (light != NULL && !mc_light_apply (port, light, &error))
+          if (light != NULL && light->mode >= 0 && !mc_light_apply (port, light, &error))
             {
               g_free (answer);
               answer = g_strdup_printf ("error %s", error->message);
@@ -232,6 +236,30 @@ light_command (McEngine *engine, const gchar *path, const gchar *id, const gchar
       g_free (group);
     }
   g_strfreev (said);
+  g_ptr_array_free (ports, TRUE);
+  return answer;
+}
+
+/* "light-name ID NAME", "light-icon ID ICON": what a person calls it and
+ * the drawing beside it; the device is told nothing. */
+static gchar *
+light_name_command (McEngine *engine, const gchar *path, const gchar *key, const gchar *id, const gchar *name, gint64 now)
+{
+  GPtrArray *ports = mc_lights_scan ();
+  gchar *answer;
+
+  if (mc_lights_find (ports, id) == NULL)
+    answer = g_strdup ("error no such light");
+  else if (*name == '\0' || strlen (name) > 60)
+    answer = g_strdup ("error name: from 1 to 60 letters");
+  else
+    {
+      const gchar *pairs[] = { key, name, NULL };
+      gchar *group = g_strconcat ("light ", id, NULL);
+
+      answer = change_section (engine, path, group, pairs, now);
+      g_free (group);
+    }
   g_ptr_array_free (ports, TRUE);
   return answer;
 }
@@ -486,7 +514,8 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
                           && strcmp (words[0], "points") != 0 && strcmp (words[0], "identify") != 0
                           && strcmp (words[0], "calibrate") != 0 && strcmp (words[0], "pump") != 0
                           && strcmp (words[0], "adopt") != 0 && strcmp (words[0], "drop") != 0
-                          && strcmp (words[0], "light") != 0))
+                          && strcmp (words[0], "light") != 0 && strcmp (words[0], "light-name") != 0
+                          && strcmp (words[0], "light-icon") != 0))
     answer = g_strdup ("error not a command");
   else if (!may_write)
     answer = g_strdup ("error you may look, not change: only root and who is in the group sudo can");
@@ -531,6 +560,10 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
       else
         answer = g_strdup ("error not for a pump, nor for a fan that does not tell how fast it turns");
     }
+  else if (count == 3 && strcmp (words[0], "light-name") == 0)
+    answer = light_name_command (engine, config_path, "name", words[1], g_strstrip (words[2]), now);
+  else if (count == 3 && strcmp (words[0], "light-icon") == 0)
+    answer = light_name_command (engine, config_path, "icon", words[1], g_strstrip (words[2]), now);
   else if (count == 3 && strcmp (words[0], "light") == 0)
     answer = light_command (engine, config_path, words[1], g_strstrip (words[2]), now);
   else if (count == 2 && strcmp (words[0], "adopt") == 0)

@@ -24,6 +24,9 @@
  *                               lights: off, fixed, rainbow, shift, pulse,
  *                               wave, visor, marquee, blink, sequential;
  *                               fast, medium, slow
+ *   light-name ID NAME          what a person calls a channel of lights
+ *   light-icon ID ICON          the drawing beside it: light, fan, strip,
+ *                               pump, memory, board, gpu, cpu
  *   drop CHANNEL                the regulator leaves it: at the safe speed,
  *                               and back to who drove it before
  *

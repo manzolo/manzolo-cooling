@@ -209,6 +209,8 @@ mc_lights_apply_all (const McConfig *config)
       const McLightPort *port = mc_lights_find (ports, light->id);
       GError *error = NULL;
 
+      if (light->mode < 0)
+        continue;     /* only a name */
       if (port == NULL)
         mc_log ("light %s: not found", light->id);
       else if (!mc_light_apply (port, light, &error))

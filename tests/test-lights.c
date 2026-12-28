@@ -131,6 +131,42 @@ main (void)
   g_assert_nonnull (strstr (answer, "set=true\nmode=fixed\ncolor=#00ff00"));
   g_free (answer);
 
+  /* a name: written, shown, the device told nothing; and it stays when the effect changes */
+  g_free (written (&length));
+  answer = mc_command (engine, path, "light-name corsair-lnp@FAKE01/led1 Front strip", TRUE, 3);
+  g_assert_cmpstr (answer, ==, "ok");
+  g_free (answer);
+  answer = mc_command (engine, path, "light-name corsair-lnp@FAKE01/led2 Back strip", TRUE, 3);
+  g_assert_cmpstr (answer, ==, "ok");
+  g_free (answer);
+  g_free (written (&length));
+  g_assert_cmpuint (length, ==, 0);
+  answer = mc_command (engine, path, "light corsair-lnp@FAKE01/led1 fixed #0000ff", TRUE, 3);
+  g_assert_cmpstr (answer, ==, "ok");
+  g_free (answer);
+  answer = mc_command (engine, path, "status", TRUE, 3);
+  g_assert_nonnull (strstr (answer, "name=Front strip"));
+  /* the one only named is still as its device has it */
+  g_assert_nonnull (strstr (answer, "channel 2\nset=false\nname=Back strip"));
+  g_free (answer);
+  /* a drawing: one of those there are */
+  answer = mc_command (engine, path, "light-icon corsair-lnp@FAKE01/led2 strip", TRUE, 3);
+  g_assert_cmpstr (answer, ==, "ok");
+  g_free (answer);
+  answer = mc_command (engine, path, "light-icon corsair-lnp@FAKE01/led2 unicorn", TRUE, 3);
+  g_assert_true (g_str_has_prefix (answer, "error "));
+  g_free (answer);
+  answer = mc_command (engine, path, "status", TRUE, 3);
+  g_assert_nonnull (strstr (answer, "name=Back strip\nicon=strip"));
+  g_free (answer);
+  answer = mc_command (engine, path, "light-name corsair-lnp@FAKE01/led9 x", TRUE, 3);
+  g_assert_true (g_str_has_prefix (answer, "error "));
+  g_free (answer);
+  g_free (written (&length));
+  mc_lights_apply_all (mc_engine_config (engine));
+  g_free (written (&length));
+  g_assert_cmpuint (length, ==, 6 * 65);          /* one light told, not the one only named */
+
   /* refused, the device told nothing: a light that is not there, a mode
    * that is none, a colour that is none, who may only look */
   {

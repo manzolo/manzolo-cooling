@@ -66,7 +66,9 @@ gint         mc_profile_shift (McProfile profile);
 typedef struct
 {
   gchar *id;
-  gint   mode;         /* an index of mc_light_modes */
+  gchar *name;         /* what a person calls it, or NULL */
+  gchar *icon;         /* one of mc_light_icons, or NULL: the drawing beside it */
+  gint   mode;         /* an index of mc_light_modes; -1 when only named: left as its device has it */
   guint8 color[3];     /* red, green, blue */
   guint8 color2[3];    /* for the effects between two colours */
   gint   speed;        /* 0 fast, 1 medium, 2 slow */
@@ -77,6 +79,8 @@ typedef struct
 /* "off", "fixed", "rainbow", ...: NULL at the end. */
 extern const gchar *const mc_light_modes[];
 extern const gchar *const mc_light_speeds[];
+/* "light", "fan", "strip", ...: what the lights are on */
+extern const gchar *const mc_light_icons[];
 /* "#rrggbb" */
 gboolean mc_colour_parse (const gchar *text, guint8 colour[3]);
 

@@ -249,6 +249,7 @@ known_keys (GKeyFile *file, const gchar *group, const gchar *const *known, GErro
 const gchar *const mc_light_modes[] = { "off", "fixed", "rainbow", "shift", "pulse", "wave", "visor", "marquee",
                                         "blink", "sequential", NULL };
 const gchar *const mc_light_speeds[] = { "fast", "medium", "slow", NULL };
+const gchar *const mc_light_icons[] = { "light", "fan", "strip", "pump", "memory", "board", "gpu", "cpu", NULL };
 
 gboolean
 mc_colour_parse (const gchar *text, guint8 colour[3])
@@ -271,6 +272,8 @@ light_free (gpointer data)
   McLight *light = data;
 
   g_free (light->id);
+  g_free (light->name);
+  g_free (light->icon);
   g_free (light);
 }
 
@@ -289,7 +292,7 @@ one_of (const gchar *const *words, const gchar *word)
 McConfig *
 mc_config_parse (const gchar *text, GError **error)
 {
-  static const gchar *const light_keys[] = { "mode", "color", "color2", "speed", "leds", "brightness", NULL };
+  static const gchar *const light_keys[] = { "name", "icon", "mode", "color", "color2", "speed", "leds", "brightness", NULL };
   static const gchar *const daemon_keys[] = { "profile", "interval", "failsafe", "down-deadband", "down-delay", "load-ahead", NULL };
   static const gchar *const curve_keys[] = { "sensors", "points", "critical", "load", NULL };
   static const gchar *const channel_keys[] = { "name", "mode", "manual", "curves", "min", "pump", NULL };
@@ -368,10 +371,17 @@ mc_config_parse (const gchar *text, GError **error)
 
           light->id = g_strstrip (g_strdup (group + strlen ("light ")));
           g_ptr_array_add (config->lights, light);
-          light->mode = one_of (mc_light_modes, mode != NULL ? g_strstrip (mode) : "fixed");
+          light->name = g_key_file_get_string (file, group, "name", NULL);
+          light->mode = mode != NULL ? one_of (mc_light_modes, g_strstrip (mode)) : -1;
           light->speed = one_of (mc_light_speeds, speed != NULL ? g_strstrip (speed) : "medium");
+          light->icon = g_key_file_get_string (file, group, "icon", NULL);
           right = known_keys (file, group, light_keys, error);
-          if (right && (light->mode < 0 || light->speed < 0))
+          if (right && light->icon != NULL && one_of (mc_light_icons, g_strstrip (light->icon)) < 0)
+            {
+              g_set_error (error, MC_CONFIG_ERROR, 13, "[%s] icon: light, fan, strip, pump, memory, board, gpu or cpu", group);
+              right = FALSE;
+            }
+          if (right && ((mode != NULL && light->mode < 0) || light->speed < 0))
             {
               g_set_error (error, MC_CONFIG_ERROR, 11, "[%s]: mode is off, fixed, rainbow, shift, pulse, wave, visor, "
                            "marquee, blink or sequential; speed is fast, medium or slow", group);

@@ -407,3 +407,18 @@ msgstr "Luci"
 
 msgid "Brightness"
 msgstr "Luminosità"
+
+msgid "Fans"
+msgstr "Ventole"
+
+msgid "Strip of lights"
+msgstr "Striscia di luci"
+
+msgid "Pump or reservoir"
+msgstr "Pompa o serbatoio"
+
+msgid "Video card"
+msgstr "Scheda video"
+
+msgid "Choose the drawing"
+msgstr "Scegli il disegno"
