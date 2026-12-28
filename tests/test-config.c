@@ -149,6 +149,10 @@ main (int argc, char **argv)
     g_assert_cmpuint (config->channels->len, ==, 4);
     g_assert_cmpstr (mc_config_curve (config, "cpu")->sensors[0], ==, "coretemp/temp1");
     g_assert_cmpstr (((McChannel *) config->channels->pdata[0])->name, ==, "fan1 4pin");
+    /* nobody knows which one is a pump: none of them goes below what a pump needs */
+    for (guint i = 0; i < config->channels->len; i++)
+      g_assert_cmpint (((McChannel *) config->channels->pdata[i])->min, >=, MC_PUMP_FLOOR);
+    g_assert_cmpint (mc_points_duty (mc_config_curve (config, "cpu")->points, 20), >=, MC_PUMP_FLOOR);
     mc_config_free (config);
     g_free (text);
     mc_inventory_free (inventory);

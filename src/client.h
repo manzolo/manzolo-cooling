@@ -12,7 +12,15 @@ McClient *mc_client_new  (const gchar *socket_path);
 void      mc_client_free (McClient *client);
 
 /* The answer, without the line that ends it; NULL and an error when the
- * regulator is not there. It waits two seconds at most. */
+ * regulator is not there. It waits two seconds at most.
+ *
+ * With no regulator, "status" and "history" are answered all the same, by
+ * looking at the machine from here: the sensors and the fans as they are,
+ * no channel, no curve, nothing that can be changed. MANZOLO_COOLING_HWMON
+ * names a folder to look at in the place of /sys/class/hwmon. */
 gchar *mc_client_ask (McClient *client, const gchar *line, GError **error);
+
+/* TRUE when the last answer came from here and not from the regulator. */
+gboolean mc_client_watching (McClient *client);
 
 #endif

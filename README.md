@@ -1,73 +1,139 @@
 # Manzolo Cooling
 
-A regulator for the fans and the pump of a desktop PC, and a panel to see
-and drive them. C, GLib, GTK3 for the panel; Linux only.
+The fans, the pump and the temperatures of a desktop PC: a panel to see
+them, and a regulator to drive them. C, GLib, GTK3; Linux only.
 
-Two programs:
+![Fans and pump, each automatic or by hand](docs/fans.png)
 
-- `manzolo-coolingd`, the regulator: a service that runs as root from boot,
-  reads the temperatures and gives each fan its speed, with or without the
-  panel open;
-- `manzolo-cooling`, the panel: fans and pump (automatic or by hand, the
-  profile, a name, "which one is it?", the search for the slowest speed at
-  which a fan turns), the temperatures by kind of thing with the last half
-  hour, the curves to change by dragging their points, the NVIDIA cards,
-  and what the machine has that is not in use yet, with the commands to
-  turn it on. It
-  talks to the regulator on a socket; what is changed there is written in
-  the configuration file, and is still there after a restart. Anyone can
-  look; root and who is in the group `sudo` can change.
+A personal tool, as is: written for one machine (a Corsair Commander Pro
+with a custom water loop) and made so that it finds what another machine
+has. **Read "Before the regulator is started" before letting it drive
+anything.**
+
+## Two programs
+
+- **`manzolo-cooling`, the panel.** It works by itself: with no regulator
+  it only looks, and shows the temperatures and the fans as they are.
+  Nothing is written anywhere.
+- **`manzolo-coolingd`, the regulator.** A service that runs as root, reads
+  the temperatures and gives each fan and pump its speed, with or without
+  the panel open. **It is installed and not started**: until somebody
+  writes its configuration and enables it, the fans stay with who drove
+  them before (the BIOS, the controller by itself).
+
+With the regulator running, the panel talks to it on a socket: anyone can
+look; root and who is in the group `sudo` can change. What is changed in
+the panel is written in the configuration file and is still there after a
+restart.
+
+## The panel
+
+- **Fans and pump**: speed and turns of each; automatic or by hand; a name;
+  "which one is it?" (full speed for ten seconds, to tell a fan by ear);
+  the search for the slowest speed at which a fan still turns.
+- **Temperatures**, by kind of thing: processor, graphics card, disks (by
+  model), memory, motherboard, fan controller; the last half hour drawn.
+
+  ![Temperatures by kind of thing](docs/temperatures.png)
+- **Curves**: which speed at which temperature, changed by dragging the
+  points.
+
+  ![A curve, its points to drag](docs/curves.png)
+- **NVIDIA**: temperature, fan, watts and load of each card, read through
+  the library of the driver when there is one.
+- **Other hardware**: what the machine has and is not in use (SATA disks
+  that need the module `drivetemp`, the fan chip of the board, fans nobody
+  drives), with the commands to turn it on and to go back. Nothing is done
+  from there.
+
+The interface is in English and Italian.
 
 ## What the regulator does
 
-- It finds what the machine has, one module for each kind of hardware: the
-  sensors of the kernel (`/sys/class/hwmon`, where a Corsair Commander Pro
-  and the chips of the board are) and the NVIDIA cards (through the library
-  of the driver, when there is one): `manzolo-coolingd --list`.
-- A **curve** says which sensors to look at (the hottest one counts) and
-  which speed goes with which temperature. A **channel** is a fan or a pump:
+- It finds what the machine has: the sensors and the fans the kernel shows
+  (`/sys/class/hwmon`: a Corsair Commander Pro, the chips of the board,
+  NVMe and SATA disks, memory) and the NVIDIA cards.
+  `manzolo-coolingd --list` prints all of it.
+- A **curve** says which sensors to look at (the hottest counts) and which
+  speed goes with which temperature. A **channel** is a fan or a pump:
   automatic on one or more curves (the one that asks for more counts), or
   by hand at a fixed speed.
-- Up at once, down only when the lower speed has lasted `down-delay`
+- Up at once; down only when the lower speed has lasted `down-delay`
   seconds and is at least `down-deadband` points lower.
 - A curve with `load=cpu` or `load=gpu` looks ahead: a busy processor or
   card is taken as `load-ahead` degrees hotter, before it is.
 - A **profile** moves every curve: `quiet` (5 degrees later), `balanced`,
   `performance` (10 degrees earlier), `full` (everything at 100%).
-- Safety: a curve that cannot read any of its sensors puts its fans at the
-  `failsafe` speed; at the `critical` temperature of a curve its fans go to
-  100%, by hand too; a channel never goes below its `min`, and a channel
-  marked `pump` is never stopped. When the regulator stops, or dies, the
-  fans are left at the `failsafe` speed and given back to the firmware if it
-  drove them before.
 
-## Configuration
+Safety:
 
-`/etc/manzolo-cooling.conf`; without it every fan that can be driven follows
-the processor (`manzolo-coolingd --print-config` writes that as a start).
-An example with a Corsair Commander Pro and a water loop is in
-[data/examples](data/examples/). After a change:
+- a curve that cannot read any of its sensors puts its fans at the
+  `failsafe` speed (60%);
+- at the `critical` temperature of a curve its fans go to 100%, by hand
+  too;
+- a channel never goes below its `min`; a channel marked `pump=true` is
+  never stopped and never goes below 30%;
+- when the regulator stops, or dies, the fans are left at the `failsafe`
+  speed and given back to the firmware if it drove them before;
+- a configuration file that is wrong is refused, and the one of before
+  stays.
+
+## Before the regulator is started
+
+A wrong speed on a pump or on the only fan of a radiator can damage a
+machine. The regulator knows temperatures and turns, not what a connector
+is plugged into.
+
+- **With no configuration file it does not start**, and touches no fan.
+- `manzolo-coolingd --print-config` writes a **draft** for the machine:
+  every channel follows the processor and stays at 30% or more, because
+  nobody can tell from there which one is a pump. Read it: mark the pumps
+  (`pump=true`), delete the channels you do not want driven.
+- Only one regulator at a time: stop `fancontrol`, CoolerControl or a
+  script of yours first.
 
 ```sh
-manzolo-coolingd --check          # is it right, and is everything there?
-sudo systemctl reload manzolo-cooling
-```
-
-A file that is wrong is refused and the configuration of before stays.
-
-## Build, test, install
-
-```sh
-sudo apt install build-essential meson ninja-build libgtk-3-dev
-make test                         # no hardware and no root needed; the window
-                                  # too, on a display nobody sees (libgtk-3-bin)
-make run                          # the regulator saying what it would do, writing nothing
-make build && sudo meson install -C build --no-rebuild
+manzolo-coolingd --list                                   # what it sees
+manzolo-coolingd --print-config | sudo tee /etc/manzolo-cooling.conf
+sudoedit /etc/manzolo-cooling.conf                        # pumps, names, curves
+manzolo-coolingd --check                                  # is it right, is everything there?
+sudo manzolo-coolingd --dry-run                           # what it would do, writing nothing
 sudo systemctl enable --now manzolo-cooling
-journalctl -u manzolo-cooling -f  # one line when a speed changes
+journalctl -u manzolo-cooling -f                          # one line when a speed changes
 ```
 
-Only one regulator at a time: stop `fancontrol`, CoolerControl or a script
-of yours before starting this one.
+To go back: `sudo systemctl disable --now manzolo-cooling`. After a change
+made by hand in the file: `sudo systemctl reload manzolo-cooling`.
 
-MIT license.
+An example with a Commander Pro and a water loop is in
+[data/examples](data/examples/).
+
+## Install
+
+A Debian package (Debian 13, Ubuntu 26.04 and newer), built by `make deb`:
+
+```sh
+sudo apt install ./manzolo-cooling_0.2.0_amd64.deb
+```
+
+The panel is in the menu as "Manzolo Cooling". The package neither enables
+nor starts the regulator; removing the package stops it.
+
+## Build and test
+
+```sh
+sudo apt install build-essential meson ninja-build pkg-config libgtk-3-dev
+make test         # no hardware and no root: a machine made of files; the
+                  # window too, on a display nobody sees (libgtk-3-bin)
+make run          # the regulator saying what it would do, writing nothing
+make deb          # the package, built and tested in a clean Debian 13 container
+make deb-check    # installed and started in clean Debian 13 and Ubuntu 26.04
+```
+
+`manzolo-cooling --snapshot PAGE FILE.png` saves a picture of a page
+(`fans`, `temperatures`, `curves`, `nvidia`, `more`): the pictures above.
+
+## License
+
+MIT: see [LICENSE](LICENSE). No warranty: you are the one who knows what
+your fans and your pump are plugged into.

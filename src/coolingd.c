@@ -48,10 +48,12 @@ notify (const gchar *state)
   close (fd);
 }
 
-/* The configuration of the file, or the one for a machine nobody has
- * described when there is no file. NULL and an error when the file is wrong. */
+/* The configuration of the file. NULL and an error when the file is wrong,
+ * and when there is none: a regulator does not drive the fans and the pump
+ * of a machine nobody has described. Only who asks what it would do
+ * (`draft`) gets the one made up for this machine, which writes nothing. */
 static McConfig *
-load_config (const gchar *hwmon_root, gboolean *made_up, GError **error)
+load_config (const gchar *hwmon_root, gboolean draft, gboolean *made_up, GError **error)
 {
   McInventory *inventory;
   McConfig *config;
@@ -60,6 +62,14 @@ load_config (const gchar *hwmon_root, gboolean *made_up, GError **error)
   *made_up = FALSE;
   if (g_file_test (config_path, G_FILE_TEST_EXISTS))
     return mc_config_load (config_path, error);
+  if (!draft)
+    {
+      g_set_error_literal (error, G_FILE_ERROR, G_FILE_ERROR_NOENT,
+                           "there is no such file, and without it no fan is touched. Write one for this machine, "
+                           "read it, say which channel is a pump, then start again:\n"
+                           "  manzolo-coolingd --print-config | sudo tee /etc/manzolo-cooling.conf");
+      return NULL;
+    }
   inventory = mc_inventory_scan (hwmon_root);
   text = mc_config_default_text (inventory);
   config = mc_config_parse (text, error);
@@ -215,11 +225,11 @@ on_reload (gpointer data)
   const gchar *hwmon_root = data;
   GError *error = NULL;
   gboolean made_up;
-  McConfig *config = load_config (hwmon_root, &made_up, &error);
+  McConfig *config = load_config (hwmon_root, FALSE, &made_up, &error);
 
   if (config == NULL)
     {
-      /* a wrong file does not stop a regulator that works */
+      /* a wrong file, or one taken away, does not stop a regulator that works */
       mc_log ("%s: %s; the configuration of before stays", config_path, error->message);
       g_clear_error (&error);
       return G_SOURCE_CONTINUE;
@@ -318,18 +328,23 @@ main (int argc, char **argv)
       return 0;
     }
 
-  config = load_config (hwmon_root, &made_up, &error);
+  config = load_config (hwmon_root, dry || want_check, &made_up, &error);
   if (want_failsafe)
     {
-      /* with a wrong file too: this is the last thing that is done */
+      /* with a wrong file too: this is the last thing that is done. With
+       * no file the regulator never drove anything: nothing to leave safe. */
       g_clear_error (&error);
-      mc_failsafe_now (config, hwmon_root);
+      if (g_file_test (config_path, G_FILE_TEST_EXISTS))
+        mc_failsafe_now (config, hwmon_root);
       return 0;
     }
   if (config == NULL)
     {
+      gboolean none = g_error_matches (error, G_FILE_ERROR, G_FILE_ERROR_NOENT);
+
       g_printerr ("%s: %s\n", config_path, error->message);
-      return 1;
+      /* 78, "configuration error": the service is told not to try again */
+      return none ? 78 : 1;
     }
   if (want_check)
     {
@@ -358,13 +373,13 @@ main (int argc, char **argv)
                 missing++;
               }
         }
-      g_print ("%s: %u channels, %u curves, %s\n", made_up ? "no file, every fan on the processor" : config_path,
+      g_print ("%s: %u channels, %u curves, %s\n", made_up ? "no file, a draft for this machine" : config_path,
                config->channels->len, config->curves->len, missing == 0 ? "all found" : "something is missing");
       return missing == 0 ? 0 : 1;
     }
 
   mc_log ("manzolo-coolingd %s: %s, %u channels, %u curves%s", APP_VERSION,
-          made_up ? "no configuration file, every fan follows the processor" : config_path,
+          made_up ? "no configuration file, a draft for this machine" : config_path,
           config->channels->len, config->curves->len, dry ? ", dry run" : "");
   engine = mc_engine_new (config, hwmon_root, dry);
   loop = g_main_loop_new (NULL, FALSE);

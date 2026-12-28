@@ -463,7 +463,12 @@ processor_sensor (McInventory *inventory)
 gchar *
 mc_config_default_text (McInventory *inventory)
 {
-  GString *text = g_string_new ("# manzolo-cooling: every fan follows the processor.\n"
+  GString *text = g_string_new ("# manzolo-cooling: a draft for this machine, to read before the regulator is\n"
+                                "# started. Every channel follows the processor and never goes below 30%,\n"
+                                "# as a pump would: nobody can tell from here which one is a pump.\n"
+                                "#   - a pump: pump=true (it is never stopped, never below 30%)\n"
+                                "#   - a fan: a lower min, when you know at which speed it still turns\n"
+                                "#   - a channel you do not want driven: delete its section\n"
                                 "# After a change: systemctl reload manzolo-cooling\n\n"
                                 "[daemon]\nprofile=balanced\ninterval=5\nfailsafe=60\ndown-deadband=5\ndown-delay=30\n");
   const gchar *sensor = processor_sensor (inventory);
@@ -471,12 +476,12 @@ mc_config_default_text (McInventory *inventory)
 
   if (sensor == NULL)
     return g_string_free (text, FALSE);
-  g_string_append_printf (text, "\n[curve cpu]\nsensors=%s\npoints=50:20 65:45 78:75 85:100\ncritical=90\nload=cpu\n", sensor);
+  g_string_append_printf (text, "\n[curve cpu]\nsensors=%s\npoints=50:30 65:45 78:75 85:100\ncritical=90\nload=cpu\n", sensor);
   for (i = 0; i < inventory->fans->len; i++)
     {
       McFan *fan = inventory->fans->pdata[i];
 
-      g_string_append_printf (text, "\n[channel %s]\nname=%s\nmode=auto\ncurves=cpu\nmin=20\npump=false\n",
+      g_string_append_printf (text, "\n[channel %s]\nname=%s\nmode=auto\ncurves=cpu\nmin=30\npump=false\n",
                               fan->id, fan->label != NULL ? fan->label : fan->id);
     }
   return g_string_free (text, FALSE);

@@ -1,5 +1,5 @@
 project('manzolo-cooling', 'c',
-  version: '0.1.0',
+  version: '0.2.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -61,13 +61,13 @@ panel = static_library('cooling-panel',
   'src/client.c',
   'src/i18n.c',
   'src/panel.c',
-  dependencies: [gtk, gio, libm],
+  dependencies: [gtk, gio, libm, core_dep],
   include_directories: include_directories('src'),
 )
 panel_dep = declare_dependency(
   link_with: panel,
   include_directories: include_directories('src'),
-  dependencies: [gtk, gio, libm],
+  dependencies: [gtk, gio, libm, core_dep],
 )
 panel_exe = executable('manzolo-cooling', 'src/main.c',
   dependencies: panel_dep,
@@ -101,6 +101,13 @@ foreach name : ['inventory', 'config', 'engine', 'nvidia', 'control', 'ahead']
     depends: fake_nvml,
   )
 endforeach
+
+# The real regulator with no configuration file: it must not start.
+test('noconfig',
+  executable('test-noconfig', 'tests/test-noconfig.c', dependencies: glib),
+  env: ['DAEMON=' + daemon_exe.full_path()],
+  depends: daemon_exe,
+)
 
 test('translations', python,
   args: [files('po/po.py'), 'check', meson.current_source_dir()],

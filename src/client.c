@@ -4,6 +4,10 @@
 #include <gio/gunixsocketaddress.h>
 #include <string.h>
 
+#include "control.h"
+#include "engine.h"
+#include "inventory.h"
+
 #define DEFAULT_SOCKET "/run/manzolo-cooling/socket"
 
 struct _McClient
@@ -11,6 +15,8 @@ struct _McClient
   gchar             *path;
   GSocketConnection *connection;
   GDataInputStream  *lines;
+  McEngine          *watcher;   /* with no regulator: a look from here, that writes nothing */
+  gboolean           watching;
 };
 
 McClient *
@@ -38,6 +44,7 @@ mc_client_free (McClient *client)
   if (client == NULL)
     return;
   hang_up (client);
+  g_clear_pointer (&client->watcher, mc_engine_free);
   g_free (client->path);
   g_free (client);
 }
@@ -63,8 +70,35 @@ call (McClient *client, GError **error)
   return TRUE;
 }
 
-gchar *
-mc_client_ask (McClient *client, const gchar *line, GError **error)
+gboolean
+mc_client_watching (McClient *client)
+{
+  return client->watching;
+}
+
+/* The machine looked at from here: an engine with nothing to drive, that
+ * only says what it would do, asked as one who may not change anything. */
+static gchar *
+look (McClient *client, const gchar *line)
+{
+  gint64 now = g_get_monotonic_time () / G_USEC_PER_SEC;
+
+  if (client->watcher == NULL)
+    {
+      McConfig *config = mc_config_parse ("[daemon]\nprofile=balanced\ninterval=5\nfailsafe=60\n"
+                                          "down-deadband=5\ndown-delay=30\n", NULL);
+
+      if (config == NULL)
+        return NULL;
+      mc_log_quiet (TRUE);
+      client->watcher = mc_engine_new (config, g_getenv ("MANZOLO_COOLING_HWMON"), TRUE);
+    }
+  mc_engine_tick (client->watcher, now);
+  return mc_command (client->watcher, NULL, line, FALSE, now);
+}
+
+static gchar *
+ask_regulator (McClient *client, const gchar *line, GError **error)
 {
   GString *answer;
   gchar *out, *got;
@@ -104,4 +138,38 @@ mc_client_ask (McClient *client, const gchar *line, GError **error)
       g_free (got);
     }
   return g_string_free (answer, FALSE);
+}
+
+gchar *
+mc_client_ask (McClient *client, const gchar *line, GError **error)
+{
+  GError *why = NULL;
+  gboolean was_open = client->connection != NULL;
+  gchar *answer = ask_regulator (client, line, &why);
+
+  /* a line left open that the regulator has closed meanwhile is not a
+   * regulator that is gone: it is called once more */
+  if (answer == NULL && was_open)
+    {
+      g_clear_error (&why);
+      answer = ask_regulator (client, line, &why);
+    }
+
+  if (answer != NULL)
+    {
+      /* the regulator is there: the look from here is of no use */
+      client->watching = FALSE;
+      g_clear_pointer (&client->watcher, mc_engine_free);
+      return answer;
+    }
+  if (strcmp (line, "status") == 0 || strcmp (line, "history") == 0)
+    answer = look (client, line);
+  if (answer != NULL)
+    {
+      g_clear_error (&why);
+      client->watching = TRUE;
+    }
+  else
+    g_propagate_error (error, why);
+  return answer;
 }

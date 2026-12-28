@@ -249,3 +249,30 @@ msgstr "non collegata"
 
 msgid "Module %d"
 msgstr "Banco %d"
+
+msgid "The regulator is off"
+msgstr "Il regolatore è spento"
+
+msgid "The fans are driven by whoever drove them before: the BIOS, or the controller by itself. "
+"The regulator of this program can take them, on a computer where that makes sense. "
+"Look first at what it would do, then start it:"
+msgstr "Le ventole le comanda chi le comandava prima: il BIOS, o il controller da solo. "
+"Il regolatore di questo programma può prenderle, su un computer dove ha senso. "
+"Guarda prima cosa farebbe, poi avvialo:"
+
+msgid "Without that file the regulator does not start. The file written by the second command is a "
+"draft: every channel follows the processor and stays at 30% or more; say which channel is a "
+"pump (pump=true) before starting. To go back: sudo systemctl disable --now manzolo-cooling; "
+"the fans are given back to who drove them."
+msgstr "Senza quel file il regolatore non parte. Il file scritto dal secondo comando è una "
+"bozza: ogni canale segue il processore e resta al 30% o più; indica quale canale è una "
+"pompa (pump=true) prima di avviare. Per tornare indietro: sudo systemctl disable --now manzolo-cooling; "
+"le ventole tornano a chi le comandava."
+
+msgid "regulator off: only looking"
+msgstr "regolatore spento: sola lettura"
+
+msgid "The regulator is off: this window only looks, and the fans are driven by whoever "
+"drove them before. How to turn it on is under \"Other hardware\"."
+msgstr "Il regolatore è spento: questa finestra guarda soltanto, e le ventole le comanda chi le "
+"comandava prima. Come accenderlo è sotto «Altro hardware»."

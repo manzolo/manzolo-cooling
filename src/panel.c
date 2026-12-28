@@ -16,6 +16,7 @@ typedef struct
   Panel     *panel;
   gchar     *id;
   GtkWidget *row, *name, *detail, *rpm, *level, *percent, *toggle, *scale, *calibrate;
+  GtkWidget *automatic, *menu;
   gchar     *shown_name;
   GtkWidget *picture;
   gboolean   pump;
@@ -27,6 +28,9 @@ struct _Panel
 {
   GtkWidget *window, *header, *outer, *stack, *profile, *fans, *sensors, *chart;
   GtkWidget *message, *message_bar, *offline, *read_only, *gpus, *more;
+  GtkWidget *fans_note;
+  GtkWidget *watching;     /* said when there is no regulator and the window only looks */
+  gboolean   only_looking;
   GtkWidget *hottest[8];   /* of each kind of thing, the label with its hottest sensor */
   gchar     *more_key;
   McClient  *client;
@@ -525,6 +529,7 @@ row_new (Panel *panel, const gchar *id)
   gtk_label_set_width_chars (GTK_LABEL (row->percent), 5);
   gtk_grid_attach (GTK_GRID (grid), row->percent, 3, 0, 1, 1);
 
+  row->automatic = automatic;
   gtk_grid_attach (GTK_GRID (grid), automatic, 4, 0, 1, 1);
   row->toggle = gtk_switch_new ();
   gtk_widget_set_valign (row->toggle, GTK_ALIGN_CENTER);
@@ -536,7 +541,8 @@ row_new (Panel *panel, const gchar *id)
   gtk_widget_set_size_request (row->scale, 190, -1);
   g_signal_connect (row->scale, "value-changed", G_CALLBACK (on_scale), row);
   gtk_grid_attach (GTK_GRID (grid), row->scale, 6, 0, 1, 1);
-  gtk_grid_attach (GTK_GRID (grid), row_menu (row), 7, 0, 1, 1);
+  row->menu = row_menu (row);
+  gtk_grid_attach (GTK_GRID (grid), row->menu, 7, 0, 1, 1);
 
   gtk_container_add (GTK_CONTAINER (row->row), grid);
   gtk_widget_show_all (row->row);
@@ -584,6 +590,26 @@ row_fill (Row *row, GKeyFile *status, const gchar *group)
   gboolean busy = g_get_monotonic_time () - row->touched < 3 * G_USEC_PER_SEC || row->send_source != 0;
   gint duty = g_key_file_get_integer (status, group, "duty", NULL);
   gint min = g_key_file_get_integer (status, group, "min", NULL);
+  /* a fan nobody here drives: what it is doing, and nothing to touch */
+  gboolean driven = g_str_has_prefix (group, "channel ");
+
+  if (!driven)
+    {
+      g_free (name);
+      name = g_key_file_get_string (status, group, "label", NULL);
+      if (name == NULL || *name == '\0')
+        {
+          g_free (name);
+          name = g_strdup (row->id);
+        }
+      present = TRUE;
+      g_free (reason);
+      reason = g_strdup (g_key_file_get_boolean (status, group, "firmware", NULL) ? _("driven by the BIOS") : "");
+    }
+  gtk_widget_set_visible (row->automatic, driven);
+  gtk_widget_set_visible (row->toggle, driven);
+  gtk_widget_set_visible (row->scale, driven);
+  gtk_widget_set_visible (row->menu, driven);
 
   g_free (row->shown_name);
   row->shown_name = g_strdup (name);
@@ -667,7 +693,9 @@ groups_of (GKeyFile *status, const gchar *prefix)
 static void
 fill_fans (Panel *panel, GKeyFile *status)
 {
-  gchar **groups = groups_of (status, "channel ");
+  /* with a regulator its channels; without, the fans as they are */
+  const gchar *prefix = panel->only_looking ? "fan " : "channel ";
+  gchar **groups = groups_of (status, prefix);
   gchar *key = g_strjoinv ("|", groups);
   guint i;
 
@@ -678,7 +706,7 @@ fill_fans (Panel *panel, GKeyFile *status)
       empty (panel->fans);
       for (i = 0; groups[i] != NULL; i++)
         {
-          Row *row = row_new (panel, groups[i] + strlen ("channel "));
+          Row *row = row_new (panel, groups[i] + strlen (prefix));
 
           g_hash_table_insert (panel->rows, row->id, row);
           gtk_container_add (GTK_CONTAINER (panel->fans), row->row);
@@ -687,7 +715,7 @@ fill_fans (Panel *panel, GKeyFile *status)
       panel->rows_key = g_strdup (key);
     }
   for (i = 0; groups[i] != NULL; i++)
-    row_fill (g_hash_table_lookup (panel->rows, groups[i] + strlen ("channel ")), status, groups[i]);
+    row_fill (g_hash_table_lookup (panel->rows, groups[i] + strlen (prefix)), status, groups[i]);
   g_free (key);
   g_strfreev (groups);
 }
@@ -852,6 +880,8 @@ more_entry (Panel *panel, Kind kind, const gchar *title, const gchar *text, cons
       pango_attr_list_unref (mono);
       gtk_label_set_xalign (GTK_LABEL (label), 0);
       gtk_label_set_selectable (GTK_LABEL (label), TRUE);
+      /* to be copied with the mouse, not to be found all selected */
+      gtk_widget_set_can_focus (label, FALSE);
       g_object_set (label, "margin-top", 4, "margin-bottom", 4, NULL);
       gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
     }
@@ -871,11 +901,12 @@ more_entry (Panel *panel, Kind kind, const gchar *title, const gchar *text, cons
 static void
 fill_more (Panel *panel, GKeyFile *status)
 {
-  gchar **fans = groups_of (status, "fan ");
+  gchar **fans = groups_of (status, panel->only_looking ? "no such group " : "fan ");
   gchar *disks = g_key_file_get_string (status, "hint drivetemp", "disks", NULL);
   gchar *vendor = g_key_file_get_string (status, "hint board", "vendor", NULL);
   gchar *listed = g_strjoinv ("|", fans);
-  gchar *key = g_strconcat (disks != NULL ? disks : "", "#", vendor != NULL ? vendor : "", "#", listed, NULL);
+  gchar *key = g_strconcat (disks != NULL ? disks : "", "#", vendor != NULL ? vendor : "", "#", listed,
+                            panel->only_looking ? "#looking" : "", NULL);
   guint i;
 
   if (g_strcmp0 (key, panel->more_key) != 0)
@@ -927,7 +958,18 @@ fill_more (Panel *panel, GKeyFile *status)
                         "A fan the BIOS drives is given back to it when the regulator stops."));
           g_string_free (text, TRUE);
         }
-      if (disks == NULL && vendor == NULL && fans[0] == NULL)
+      if (panel->only_looking)
+        more_entry (panel, KIND_CONTROLLER, _("The regulator is off"),
+                    _("The fans are driven by whoever drove them before: the BIOS, or the controller by itself. "
+                      "The regulator of this program can take them, on a computer where that makes sense. "
+                      "Look first at what it would do, then start it:"),
+                    "manzolo-coolingd --list\nmanzolo-coolingd --print-config | sudo tee /etc/manzolo-cooling.conf\n"
+                    "sudoedit /etc/manzolo-cooling.conf\nsudo systemctl enable --now manzolo-cooling",
+                    _("Without that file the regulator does not start. The file written by the second command is a "
+                      "draft: every channel follows the processor and stays at 30% or more; say which channel is a "
+                      "pump (pump=true) before starting. To go back: sudo systemctl disable --now manzolo-cooling; "
+                      "the fans are given back to who drove them."));
+      else if (disks == NULL && vendor == NULL && fans[0] == NULL)
         gtk_box_pack_start (GTK_BOX (panel->more),
                             dim_label (_("Everything the regulator found on this computer is in use.")), FALSE, FALSE, 0);
       gtk_widget_show_all (panel->more);
@@ -1516,9 +1558,11 @@ refresh (Panel *panel)
 
   panel->updating = TRUE;
   panel->may_write = g_key_file_get_boolean (status, "daemon", "may-write", NULL);
+  panel->only_looking = mc_client_watching (panel->client);
   gtk_stack_set_visible_child_name (GTK_STACK (panel->outer), "content");
   version = g_key_file_get_string (status, "daemon", "version", NULL);
-  text = g_strdup_printf (_("regulator %s"), version != NULL ? version : "?");
+  text = panel->only_looking ? g_strdup (_("regulator off: only looking"))
+                             : g_strdup_printf (_("regulator %s"), version != NULL ? version : "?");
   gtk_header_bar_set_subtitle (GTK_HEADER_BAR (panel->header), text);
   g_free (text);
   g_free (version);
@@ -1527,7 +1571,13 @@ refresh (Panel *panel)
   gtk_combo_box_set_active_id (GTK_COMBO_BOX (panel->profile), profile);
   g_free (profile);
   gtk_widget_set_sensitive (panel->profile, panel->may_write);
-  gtk_widget_set_visible (panel->read_only, !panel->may_write);
+  gtk_widget_set_visible (panel->read_only, !panel->may_write && !panel->only_looking);
+  /* nothing to choose, to drag or to draw when nobody regulates */
+  gtk_widget_set_visible (panel->watching, panel->only_looking);
+  gtk_widget_set_visible (panel->profile, !panel->only_looking);
+  gtk_widget_set_visible (panel->chart, !panel->only_looking);
+  gtk_widget_set_visible (panel->fans_note, !panel->only_looking);
+  gtk_widget_set_visible (gtk_stack_get_child_by_name (GTK_STACK (panel->stack), "curves"), !panel->only_looking);
 
   fill_fans (panel, status);
   fill_sensors (panel, status);
@@ -1656,6 +1706,13 @@ mc_panel_new (GtkApplication *app)
   gtk_widget_set_margin_top (panel->read_only, 8);
   gtk_widget_set_no_show_all (panel->read_only, TRUE);
   gtk_box_pack_start (GTK_BOX (page), panel->read_only, FALSE, FALSE, 0);
+  panel->watching = dim_label (_("The regulator is off: this window only looks, and the fans are driven by whoever "
+                                 "drove them before. How to turn it on is under \"Other hardware\"."));
+  gtk_widget_set_name (panel->watching, "watching");
+  gtk_label_set_line_wrap (GTK_LABEL (panel->watching), TRUE);
+  g_object_set (panel->watching, "margin", 12, NULL);
+  gtk_widget_set_no_show_all (panel->watching, TRUE);
+  gtk_box_pack_start (GTK_BOX (page), panel->watching, FALSE, FALSE, 0);
   panel->fans = gtk_list_box_new ();
   gtk_widget_set_name (panel->fans, "fans");
   gtk_list_box_set_selection_mode (GTK_LIST_BOX (panel->fans), GTK_SELECTION_NONE);
@@ -1665,6 +1722,7 @@ mc_panel_new (GtkApplication *app)
                        "at a critical temperature it goes to full speed all the same."));
   gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
   g_object_set (label, "margin", 12, NULL);
+  panel->fans_note = label;
   gtk_box_pack_start (GTK_BOX (page), label, FALSE, FALSE, 0);
   gtk_stack_add_titled (GTK_STACK (panel->stack), page, "fans", _("Fans and pump"));
 

@@ -265,16 +265,21 @@ on_step (gpointer data)
     case 12:  /* the SATA disk nobody reads, and the fan of the board */
       CHECK (children (named ("more")) == 2);
       snapshot ("08-other-hardware.png");
-      /* the regulator goes away: the window says what to do */
+      /* the regulator goes away: the window goes on looking by itself */
+      gtk_stack_set_visible_child_name (GTK_STACK (named ("pages")), "fans");
       kill (daemon_pid, SIGTERM);
       break;
     case 13:
     case 14:
       break;
     case 15:
-      CHECK (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (named ("outer"))), "offline") == 0);
-      CHECK (front () == 60);   /* and it left the fans at the safe speed */
-      snapshot ("06-offline.png");
+      CHECK (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (named ("outer"))), "content") == 0);
+      CHECK (gtk_widget_get_visible (named ("watching")));
+      CHECK (!gtk_widget_get_visible (named ("profile")));
+      /* the three of the controller and the one of the board, as they are */
+      CHECK (children (named ("fans")) == 4);
+      CHECK (front () == 60);   /* and the regulator left the fans at the safe speed */
+      snapshot ("06-only-looking.png");
       g_application_quit (G_APPLICATION (app));
       return G_SOURCE_REMOVE;
     }
@@ -310,6 +315,8 @@ main (int argc, char **argv)
     }
   out_dir = argv[1];
   root = fake_machine ();
+  /* what the window looks at by itself when the regulator is gone */
+  g_setenv ("MANZOLO_COOLING_HWMON", root, TRUE);
   conf = g_build_filename (root, "cooling.conf", NULL);
   socket_path = g_build_filename (root, "socket", NULL);
   g_assert_true (g_file_set_contents (conf,

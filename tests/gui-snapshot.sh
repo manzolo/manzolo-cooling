@@ -36,7 +36,7 @@ G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
   XDG_CONFIG_HOME=$config MANZOLO_COOLING_NVML= \
   GUI_DAEMON=$build/manzolo-coolingd "$build/gui-snapshot" "$out" || status=1
 
-for picture in 01-fans.png 02-by-hand.png 03-refused.png 04-temperatures.png 05-nvidia.png 06-offline.png 07-curve-changed.png 08-other-hardware.png; do
+for picture in 01-fans.png 02-by-hand.png 03-refused.png 04-temperatures.png 05-nvidia.png 06-only-looking.png 07-curve-changed.png 08-other-hardware.png; do
   test -s "$out/$picture" || {
     echo "FAILED: missing picture $picture" >&2
     status=1
