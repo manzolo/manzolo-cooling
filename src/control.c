@@ -1,5 +1,6 @@
 /* control.c - the answers of the regulator to the panel. */
 #include "control.h"
+#include "lights.h"
 #include "setup.h"
 
 #include <string.h>
@@ -145,6 +146,94 @@ hints (GKeyFile *file, McInventory *inventory)
   g_string_free (disks, TRUE);
 }
 
+static gchar *change_section (McEngine *engine, const gchar *path, const gchar *group,
+                              const gchar *const *pairs, gint64 now);
+
+static const McLight *
+light_of (const McConfig *config, const gchar *id)
+{
+  guint i;
+
+  for (i = 0; i < config->lights->len; i++)
+    if (strcmp (((McLight *) config->lights->pdata[i])->id, id) == 0)
+      return config->lights->pdata[i];
+  return NULL;
+}
+
+/* The lights this machine has, and what each was told from here: one that
+ * nobody has told anything is as its device keeps it, which cannot be read. */
+static void
+lights (GKeyFile *file, const McConfig *config)
+{
+  GPtrArray *ports = mc_lights_scan ();
+  guint i;
+
+  for (i = 0; i < ports->len; i++)
+    {
+      const McLightPort *port = ports->pdata[i];
+      const McLight *light = light_of (config, port->id);
+      gchar *group = g_strconcat ("light ", port->id, NULL);
+
+      g_key_file_set_string (file, group, "label", port->label);
+      g_key_file_set_boolean (file, group, "set", light != NULL);
+      if (light != NULL)
+        {
+          gchar *first = g_strdup_printf ("#%02x%02x%02x", light->color[0], light->color[1], light->color[2]);
+          gchar *second = g_strdup_printf ("#%02x%02x%02x", light->color2[0], light->color2[1], light->color2[2]);
+
+          g_key_file_set_string (file, group, "mode", mc_light_modes[light->mode]);
+          g_key_file_set_string (file, group, "color", first);
+          g_key_file_set_string (file, group, "color2", second);
+          g_key_file_set_string (file, group, "speed", mc_light_speeds[light->speed]);
+          g_free (second);
+          g_free (first);
+        }
+      g_free (group);
+    }
+  g_ptr_array_free (ports, TRUE);
+}
+
+/* "light ID MODE [#COLOUR [#COLOUR [SPEED]]]": written in the file, and
+ * told to the device. */
+static gchar *
+light_command (McEngine *engine, const gchar *path, const gchar *id, const gchar *rest, gint64 now)
+{
+  GPtrArray *ports = mc_lights_scan ();
+  const McLightPort *port = mc_lights_find (ports, id);
+  gchar **said = g_strsplit (rest, " ", -1);
+  guint count = g_strv_length (said);
+  gchar *answer;
+
+  if (port == NULL)
+    answer = g_strdup ("error no such light");
+  else if (count < 1 || count > 4)
+    answer = g_strdup ("error light: a mode, then one or two colours and a speed");
+  else
+    {
+      const gchar *pairs[] = { "mode", said[0], "color", count > 1 ? said[1] : "#ffffff",
+                               "color2", count > 2 ? said[2] : "#000000", "speed", count > 3 ? said[3] : "medium", NULL };
+      gchar *group = g_strconcat ("light ", id, NULL);
+
+      answer = change_section (engine, path, group, pairs, now);
+      if (strcmp (answer, "ok") == 0)
+        {
+          const McLight *light = light_of (mc_engine_config (engine), id);
+          GError *error = NULL;
+
+          if (light != NULL && !mc_light_apply (port, light, &error))
+            {
+              g_free (answer);
+              answer = g_strdup_printf ("error %s", error->message);
+              g_clear_error (&error);
+            }
+        }
+      g_free (group);
+    }
+  g_strfreev (said);
+  g_ptr_array_free (ports, TRUE);
+  return answer;
+}
+
 static gchar *
 status_text (McEngine *engine, gboolean may_write)
 {
@@ -247,6 +336,7 @@ status_text (McEngine *engine, gboolean may_write)
     }
 
   hints (file, inventory);
+  lights (file, config);
   text = g_key_file_to_data (file, NULL, NULL);
   g_key_file_free (file);
   return text;
@@ -393,7 +483,8 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
                           && strcmp (words[0], "manual") != 0 && strcmp (words[0], "name") != 0
                           && strcmp (words[0], "points") != 0 && strcmp (words[0], "identify") != 0
                           && strcmp (words[0], "calibrate") != 0 && strcmp (words[0], "pump") != 0
-                          && strcmp (words[0], "adopt") != 0 && strcmp (words[0], "drop") != 0))
+                          && strcmp (words[0], "adopt") != 0 && strcmp (words[0], "drop") != 0
+                          && strcmp (words[0], "light") != 0))
     answer = g_strdup ("error not a command");
   else if (!may_write)
     answer = g_strdup ("error you may look, not change: only root and who is in the group sudo can");
@@ -438,6 +529,8 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
       else
         answer = g_strdup ("error not for a pump, nor for a fan that does not tell how fast it turns");
     }
+  else if (count == 3 && strcmp (words[0], "light") == 0)
+    answer = light_command (engine, config_path, words[1], g_strstrip (words[2]), now);
   else if (count == 2 && strcmp (words[0], "adopt") == 0)
     {
       const McConfig *config = mc_engine_config (engine);

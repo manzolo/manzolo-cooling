@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "control.h"
+#include "lights.h"
 #include "setup.h"
 
 #define DEFAULT_CONFIG "/etc/manzolo-cooling.conf"
@@ -236,6 +237,7 @@ on_reload (gpointer data)
       return G_SOURCE_CONTINUE;
     }
   mc_engine_set_config (engine, config);
+  mc_lights_apply_all (config);
   mc_log ("configuration read again: %u channels, %u curves", config->channels->len, config->curves->len);
   g_source_remove (tick_source);
   tick_source = g_timeout_add_seconds (config->interval, on_tick, NULL);
@@ -272,6 +274,16 @@ list (const gchar *hwmon_root)
                fan->label != NULL ? fan->label : "",
                enable >= 0 && enable != 1 ? "  (driven by the firmware)" : "");
     }
+  {
+    GPtrArray *ports = mc_lights_scan ();
+    guint n;
+
+    if (ports->len > 0)
+      g_print ("\nLights\n");
+    for (n = 0; n < ports->len; n++)
+      g_print ("  %-36s %s\n", ((McLightPort *) ports->pdata[n])->id, ((McLightPort *) ports->pdata[n])->label);
+    g_ptr_array_free (ports, TRUE);
+  }
   mc_inventory_free (inventory);
 }
 
@@ -399,6 +411,9 @@ main (int argc, char **argv)
           made_up ? "no configuration file, a draft for this machine" : config_path,
           config->channels->len, config->curves->len, dry ? ", dry run" : "");
   engine = mc_engine_new (config, hwmon_root, dry);
+  /* the lights forget what they were told when the power goes */
+  if (!dry)
+    mc_lights_apply_all (config);
   loop = g_main_loop_new (NULL, FALSE);
   g_unix_signal_add (SIGTERM, on_leave, NULL);
   g_unix_signal_add (SIGINT, on_leave, NULL);

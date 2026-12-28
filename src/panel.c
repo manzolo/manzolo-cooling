@@ -31,6 +31,8 @@ struct _Panel
   GtkWidget *fans_note;
   GtkWidget *watching;     /* said when there is no regulator and the window only looks */
   gboolean   only_looking;
+  GtkWidget *lights, *lights_note;
+  gchar     *lights_key;
   GtkWidget *cards[8];     /* of each kind of thing, its card */
   GHashTable *bars;        /* sensor id -> the little bar beside its temperature */
   guint      columns;      /* how many the cards are laid in, with the width there is */
@@ -74,6 +76,7 @@ typedef enum
   KIND_CONTROLLER,
   KIND_OTHER,
   KIND_PUMP,      /* only a drawing: no sensor is of this kind */
+  KIND_LIGHT,
 } Kind;
 
 static const gchar *const kind_names[] = {
@@ -234,6 +237,18 @@ draw_kind (cairo_t *cr, Kind kind, gdouble size)
       cairo_curve_to (cr, 34, 18, 34, 22, 38, 22);
       cairo_curve_to (cr, 42, 22, 42, 18, 38, 12);
       cairo_fill (cr);
+      break;
+    case KIND_LIGHT:
+      cairo_arc (cr, 22, 22, 8, 0, 2 * G_PI);
+      cairo_fill (cr);
+      for (i = 0; i < 8; i++)
+        {
+          gdouble a = i * G_PI / 4;
+
+          cairo_move_to (cr, 22 + cos (a) * 13, 22 + sin (a) * 13);
+          cairo_line_to (cr, 22 + cos (a) * 18, 22 + sin (a) * 18);
+        }
+      cairo_stroke (cr);
       break;
     default:   /* a thermometer */
       rounded (cr, 18, 5, 8, 24, 4);
@@ -1128,6 +1143,199 @@ on_sensors_width (GtkWidget *widget, GdkRectangle *allocation, gpointer data)
     }
 }
 
+/* ---- the lights ---- */
+
+static const gchar *const light_ids[] = { "off", "fixed", "rainbow", "shift", "pulse", "wave", "visor", "marquee", "blink", "sequential" };
+static const gchar *const light_names[] = {
+  N_("Off"), N_("One colour"), N_("Rainbow"), N_("From one colour to the other"), N_("Breathing"), N_("Wave"),
+  N_("Visor"), N_("Running lights"), N_("Blinking"), N_("One after the other"),
+};
+static const guint8 light_colours[] = { 0, 1, 0, 2, 2, 2, 2, 1, 2, 1 };
+static const gchar *const speed_ids[] = { "slow", "medium", "fast" };
+static const gchar *const speed_names[] = { N_("Slow"), N_("Medium"), N_("Fast") };
+
+typedef struct
+{
+  Panel     *panel;
+  gchar     *id;
+  GtkWidget *mode, *first, *second, *speed;
+} Light;
+
+static void
+light_free (gpointer data)
+{
+  Light *light = data;
+
+  g_free (light->id);
+  g_free (light);
+}
+
+/* What can be chosen for the effect that is chosen. */
+static void
+light_sensitive (Light *light)
+{
+  gint mode = gtk_combo_box_get_active (GTK_COMBO_BOX (light->mode)) - 1;   /* the first is "as it is" */
+  gboolean may = light->panel->may_write && !light->panel->only_looking;
+
+  gtk_widget_set_sensitive (light->mode, may);
+  gtk_widget_set_sensitive (light->first, may && mode >= 0 && light_colours[mode] >= 1);
+  gtk_widget_set_sensitive (light->second, may && mode >= 0 && light_colours[mode] >= 2);
+  gtk_widget_set_sensitive (light->speed, may && mode >= 2);
+}
+
+static gchar *
+colour_of (GtkWidget *button)
+{
+  GdkRGBA colour;
+
+  gtk_color_chooser_get_rgba (GTK_COLOR_CHOOSER (button), &colour);
+  return g_strdup_printf ("#%02x%02x%02x", (guint) (colour.red * 255 + 0.5), (guint) (colour.green * 255 + 0.5),
+                          (guint) (colour.blue * 255 + 0.5));
+}
+
+typedef struct
+{
+  Panel *panel;
+  gchar *line;
+} Later;
+
+static gboolean
+on_later (gpointer data)
+{
+  Later *later = data;
+
+  tell (later->panel, later->line);
+  g_free (later->line);
+  g_free (later);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+on_light (GtkWidget *widget, gpointer data)
+{
+  Light *light = data;
+  const gchar *mode = gtk_combo_box_get_active_id (GTK_COMBO_BOX (light->mode));
+  const gchar *speed = gtk_combo_box_get_active_id (GTK_COMBO_BOX (light->speed));
+  gchar *first, *second, *line;
+
+  if (light->panel->updating || mode == NULL || strcmp (mode, "unset") == 0)
+    return;
+  first = colour_of (light->first);
+  second = colour_of (light->second);
+  line = g_strdup_printf ("light %s %s %s %s %s", light->id, mode, first, second, speed != NULL ? speed : "medium");
+  light_sensitive (light);
+  /* told a moment later: the answer makes this page again, and the widget
+   * that is speaking now must have finished */
+  {
+    Later *later = g_new0 (Later, 1);
+
+    later->panel = light->panel;
+    later->line = line;
+    g_idle_add (on_later, later);
+  }
+  g_free (second);
+  g_free (first);
+}
+
+static void
+fill_lights (Panel *panel, GKeyFile *status)
+{
+  gchar **groups = groups_of (status, "light ");
+  GString *key = g_string_new (panel->only_looking ? "looking|" : panel->may_write ? "may|" : "|");
+  guint i, j;
+
+  gtk_widget_set_visible (gtk_stack_get_child_by_name (GTK_STACK (panel->stack), "lights"), groups[0] != NULL);
+  gtk_widget_set_visible (panel->lights_note, panel->only_looking);
+  for (i = 0; groups[i] != NULL; i++)
+    {
+      gchar *mode = g_key_file_get_string (status, groups[i], "mode", NULL);
+      gchar *first = g_key_file_get_string (status, groups[i], "color", NULL);
+      gchar *second = g_key_file_get_string (status, groups[i], "color2", NULL);
+      gchar *speed = g_key_file_get_string (status, groups[i], "speed", NULL);
+
+      g_string_append_printf (key, "%s %s %s %s %s|", groups[i], mode != NULL ? mode : "", first != NULL ? first : "",
+                              second != NULL ? second : "", speed != NULL ? speed : "");
+      g_free (speed);
+      g_free (second);
+      g_free (first);
+      g_free (mode);
+    }
+  if (g_strcmp0 (key->str, panel->lights_key) != 0)
+    {
+      empty (panel->lights);
+      for (i = 0; groups[i] != NULL; i++)
+        {
+          Light *light = g_new0 (Light, 1);
+          GtkWidget *card = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14), *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
+          GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10), *title = gtk_label_new (NULL);
+          GtkWidget *picture = picture_of (KIND_LIGHT, 40);
+          gchar *label = g_key_file_get_string (status, groups[i], "label", NULL);
+          gchar *mode = g_key_file_get_string (status, groups[i], "mode", NULL);
+          gchar *first = g_key_file_get_string (status, groups[i], "color", NULL);
+          gchar *second = g_key_file_get_string (status, groups[i], "color2", NULL);
+          gchar *speed = g_key_file_get_string (status, groups[i], "speed", NULL);
+          gchar *markup = g_markup_printf_escaped ("<span size=\"large\" weight=\"bold\">%s</span>",
+                                                   label != NULL ? label : groups[i] + strlen ("light "));
+          gchar *name = g_strconcat ("light-", groups[i] + strlen ("light "), NULL);
+          GdkRGBA colour;
+
+          light->panel = panel;
+          light->id = g_strdup (groups[i] + strlen ("light "));
+          gtk_style_context_add_class (gtk_widget_get_style_context (card), "mc-card");
+          g_object_set_data_full (G_OBJECT (card), "light", light, light_free);
+          gtk_widget_set_valign (picture, GTK_ALIGN_START);
+          gtk_box_pack_start (GTK_BOX (card), picture, FALSE, FALSE, 0);
+          gtk_label_set_markup (GTK_LABEL (title), markup);
+          gtk_label_set_xalign (GTK_LABEL (title), 0);
+          gtk_widget_set_tooltip_text (title, light->id);
+          gtk_box_pack_start (GTK_BOX (box), title, FALSE, FALSE, 0);
+
+          light->mode = gtk_combo_box_text_new ();
+          gtk_widget_set_name (light->mode, name);
+          gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (light->mode), "unset", _("As the device has it"));
+          for (j = 0; j < G_N_ELEMENTS (light_ids); j++)
+            gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (light->mode), light_ids[j], _(light_names[j]));
+          gtk_combo_box_set_active_id (GTK_COMBO_BOX (light->mode), mode != NULL ? mode : "unset");
+          light->first = gtk_color_button_new ();
+          light->second = gtk_color_button_new ();
+          gtk_widget_set_tooltip_text (light->first, _("The colour"));
+          gtk_widget_set_tooltip_text (light->second, _("The second colour"));
+          if (gdk_rgba_parse (&colour, first != NULL ? first : "#ffffff"))
+            gtk_color_chooser_set_rgba (GTK_COLOR_CHOOSER (light->first), &colour);
+          if (gdk_rgba_parse (&colour, second != NULL ? second : "#000000"))
+            gtk_color_chooser_set_rgba (GTK_COLOR_CHOOSER (light->second), &colour);
+          light->speed = gtk_combo_box_text_new ();
+          for (j = 0; j < G_N_ELEMENTS (speed_ids); j++)
+            gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (light->speed), speed_ids[j], _(speed_names[j]));
+          gtk_combo_box_set_active_id (GTK_COMBO_BOX (light->speed), speed != NULL ? speed : "medium");
+          light_sensitive (light);
+          g_signal_connect (light->mode, "changed", G_CALLBACK (on_light), light);
+          g_signal_connect (light->first, "color-set", G_CALLBACK (on_light), light);
+          g_signal_connect (light->second, "color-set", G_CALLBACK (on_light), light);
+          g_signal_connect (light->speed, "changed", G_CALLBACK (on_light), light);
+          gtk_box_pack_start (GTK_BOX (row), light->mode, FALSE, FALSE, 0);
+          gtk_box_pack_start (GTK_BOX (row), light->first, FALSE, FALSE, 0);
+          gtk_box_pack_start (GTK_BOX (row), light->second, FALSE, FALSE, 0);
+          gtk_box_pack_start (GTK_BOX (row), light->speed, FALSE, FALSE, 0);
+          gtk_box_pack_start (GTK_BOX (box), row, FALSE, FALSE, 0);
+          gtk_box_pack_start (GTK_BOX (card), box, TRUE, TRUE, 0);
+          gtk_box_pack_start (GTK_BOX (panel->lights), card, FALSE, FALSE, 0);
+          g_free (name);
+          g_free (markup);
+          g_free (speed);
+          g_free (second);
+          g_free (first);
+          g_free (mode);
+          g_free (label);
+        }
+      gtk_widget_show_all (panel->lights);
+      g_free (panel->lights_key);
+      panel->lights_key = g_strdup (key->str);
+    }
+  g_string_free (key, TRUE);
+  g_strfreev (groups);
+}
+
 /* ---- what else the machine has ---- */
 
 /* A button of that page: what it does is written on it, as a line for the
@@ -1996,6 +2204,7 @@ refresh (Panel *panel)
   fill_sensors (panel, status);
   fill_gpus (panel, status);
   fill_more (panel, status);
+  fill_lights (panel, status);
   g_clear_pointer (&panel->status, g_key_file_free);
   panel->status = status;
   fill_curves (panel, status);
@@ -2060,6 +2269,7 @@ on_destroy (GtkWidget *window, gpointer data)
   g_free (panel->curve);
   g_free (panel->gpus_key);
   g_free (panel->more_key);
+  g_free (panel->lights_key);
   mc_client_free (panel->client);
   g_free (panel->rows_key);
   g_free (panel->values_key);
@@ -2104,7 +2314,7 @@ mc_panel_new (GtkApplication *app)
   panel->dragged = -1;
 
   panel->window = gtk_application_window_new (app);
-  gtk_window_set_default_size (GTK_WINDOW (panel->window), 1040, 640);
+  gtk_window_set_default_size (GTK_WINDOW (panel->window), 1180, 680);
   gtk_window_set_icon_name (GTK_WINDOW (panel->window), APP_ID);
   g_signal_connect (panel->window, "destroy", G_CALLBACK (on_destroy), panel);
 
@@ -2214,6 +2424,24 @@ mc_panel_new (GtkApplication *app)
   gtk_widget_set_name (panel->gpus, "gpus");
   g_object_set (panel->gpus, "margin", 18, NULL);
   gtk_stack_add_titled (GTK_STACK (panel->stack), panel->gpus, "nvidia", "NVIDIA");
+
+  /* the lights, when there are any */
+  page = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  panel->lights_note = dim_label (_("The lights are told by the regulator, which is off: turn it on under \"Other hardware\"."));
+  gtk_label_set_line_wrap (GTK_LABEL (panel->lights_note), TRUE);
+  g_object_set (panel->lights_note, "margin", 12, NULL);
+  gtk_widget_set_no_show_all (panel->lights_note, TRUE);
+  gtk_box_pack_start (GTK_BOX (page), panel->lights_note, FALSE, FALSE, 0);
+  panel->lights = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
+  gtk_widget_set_name (panel->lights, "lights");
+  g_object_set (panel->lights, "margin", 12, NULL);
+  gtk_box_pack_start (GTK_BOX (page), scrolled (panel->lights), TRUE, TRUE, 0);
+  label = dim_label (_("The device runs the effect by itself, and the regulator tells it again at every start. "
+                       "A light left \"as the device has it\" is not touched."));
+  gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
+  g_object_set (label, "margin", 12, NULL);
+  gtk_box_pack_start (GTK_BOX (page), label, FALSE, FALSE, 0);
+  gtk_stack_add_titled (GTK_STACK (panel->stack), page, "lights", _("Lights"));
 
   /* what else there is */
   panel->more = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);

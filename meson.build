@@ -1,5 +1,5 @@
 project('manzolo-cooling', 'c',
-  version: '0.3.0',
+  version: '0.4.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -33,6 +33,7 @@ core = static_library('cooling-core',
   'src/control.c',
   'src/engine.c',
   'src/inventory.c',
+  'src/lights.c',
   'src/nvidia.c',
   'src/setup.c',
   dependencies: [glib, libm, libdl],
@@ -104,7 +105,7 @@ configure_file(
 # file says: the module is tested on machines that have no such card.
 fake_nvml = shared_module('fake-nvml', 'tests/fake-nvml.c', name_prefix: '')
 
-foreach name : ['inventory', 'config', 'engine', 'nvidia', 'control', 'ahead', 'setup']
+foreach name : ['inventory', 'config', 'engine', 'nvidia', 'control', 'ahead', 'setup', 'lights']
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
       dependencies: core_dep,

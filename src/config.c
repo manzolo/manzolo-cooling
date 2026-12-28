@@ -163,6 +163,8 @@ mc_config_free (McConfig *config)
     return;
   g_ptr_array_free (config->curves, TRUE);
   g_ptr_array_free (config->channels, TRUE);
+  if (config->lights != NULL)
+    g_ptr_array_free (config->lights, TRUE);
   g_free (config);
 }
 
@@ -244,9 +246,50 @@ known_keys (GKeyFile *file, const gchar *group, const gchar *const *known, GErro
   return ok;
 }
 
+const gchar *const mc_light_modes[] = { "off", "fixed", "rainbow", "shift", "pulse", "wave", "visor", "marquee",
+                                        "blink", "sequential", NULL };
+const gchar *const mc_light_speeds[] = { "fast", "medium", "slow", NULL };
+
+gboolean
+mc_colour_parse (const gchar *text, guint8 colour[3])
+{
+  guint i;
+
+  if (text == NULL || strlen (text) != 7 || text[0] != '#')
+    return FALSE;
+  for (i = 1; i < 7; i++)
+    if (!g_ascii_isxdigit (text[i]))
+      return FALSE;
+  for (i = 0; i < 3; i++)
+    colour[i] = g_ascii_xdigit_value (text[1 + i * 2]) * 16 + g_ascii_xdigit_value (text[2 + i * 2]);
+  return TRUE;
+}
+
+static void
+light_free (gpointer data)
+{
+  McLight *light = data;
+
+  g_free (light->id);
+  g_free (light);
+}
+
+/* The place of `word` among `words`, -1 when it is not one of them. */
+static gint
+one_of (const gchar *const *words, const gchar *word)
+{
+  guint i;
+
+  for (i = 0; word != NULL && words[i] != NULL; i++)
+    if (strcmp (words[i], word) == 0)
+      return i;
+  return -1;
+}
+
 McConfig *
 mc_config_parse (const gchar *text, GError **error)
 {
+  static const gchar *const light_keys[] = { "mode", "color", "color2", "speed", "leds", NULL };
   static const gchar *const daemon_keys[] = { "profile", "interval", "failsafe", "down-deadband", "down-delay", "load-ahead", NULL };
   static const gchar *const curve_keys[] = { "sensors", "points", "critical", "load", NULL };
   static const gchar *const channel_keys[] = { "name", "mode", "manual", "curves", "min", "pump", NULL };
@@ -263,6 +306,7 @@ mc_config_parse (const gchar *text, GError **error)
   config->load_ahead = 8;
   config->curves = g_ptr_array_new_with_free_func (curve_free);
   config->channels = g_ptr_array_new_with_free_func (channel_free);
+  config->lights = g_ptr_array_new_with_free_func (light_free);
 
   if (!g_key_file_load_from_data (file, text, -1, G_KEY_FILE_NONE, error))
     goto wrong;
@@ -311,6 +355,42 @@ mc_config_parse (const gchar *text, GError **error)
               || !get_number (file, group, "down-deadband", 5, 0, 50, &config->down_deadband, error)
               || !get_number (file, group, "down-delay", 30, 0, 600, &config->down_delay, error)
               || !get_number (file, group, "load-ahead", 8, 0, 30, &config->load_ahead, error))
+            goto wrong;
+        }
+      else if (g_str_has_prefix (group, "light "))
+        {
+          McLight *light = g_new0 (McLight, 1);
+          gchar *mode = g_key_file_get_string (file, group, "mode", NULL);
+          gchar *speed = g_key_file_get_string (file, group, "speed", NULL);
+          gchar *color = g_key_file_get_string (file, group, "color", NULL);
+          gchar *color2 = g_key_file_get_string (file, group, "color2", NULL);
+          gboolean right;
+
+          light->id = g_strstrip (g_strdup (group + strlen ("light ")));
+          g_ptr_array_add (config->lights, light);
+          light->mode = one_of (mc_light_modes, mode != NULL ? g_strstrip (mode) : "fixed");
+          light->speed = one_of (mc_light_speeds, speed != NULL ? g_strstrip (speed) : "medium");
+          right = known_keys (file, group, light_keys, error);
+          if (right && (light->mode < 0 || light->speed < 0))
+            {
+              g_set_error (error, MC_CONFIG_ERROR, 11, "[%s]: mode is off, fixed, rainbow, shift, pulse, wave, visor, "
+                           "marquee, blink or sequential; speed is fast, medium or slow", group);
+              right = FALSE;
+            }
+          if (right && ((color != NULL && !mc_colour_parse (g_strstrip (color), light->color))
+                        || (color2 != NULL && !mc_colour_parse (g_strstrip (color2), light->color2))))
+            {
+              g_set_error (error, MC_CONFIG_ERROR, 12, "[%s]: a colour is written #rrggbb", group);
+              right = FALSE;
+            }
+          if (right && color == NULL)
+            memset (light->color, 0xff, 3);
+          right = right && get_number (file, group, "leds", 204, 1, 204, &light->leds, error);
+          g_free (mode);
+          g_free (speed);
+          g_free (color);
+          g_free (color2);
+          if (!right)
             goto wrong;
         }
       else if (g_str_has_prefix (group, "curve "))

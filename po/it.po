@@ -345,3 +345,62 @@ msgid "The regulator is off: this window only looks, and the fans are driven by 
 "drove them before. You can turn it on under \"Other hardware\"."
 msgstr "Il regolatore è spento: questa finestra guarda soltanto, e le ventole le comanda chi le "
 "comandava prima. Puoi accenderlo sotto «Altro hardware»."
+
+msgid "Off"
+msgstr "Spente"
+
+msgid "One colour"
+msgstr "Un colore"
+
+msgid "Rainbow"
+msgstr "Arcobaleno"
+
+msgid "From one colour to the other"
+msgstr "Da un colore all'altro"
+
+msgid "Breathing"
+msgstr "Respiro"
+
+msgid "Wave"
+msgstr "Onda"
+
+msgid "Visor"
+msgstr "Visiera"
+
+msgid "Running lights"
+msgstr "Luci che corrono"
+
+msgid "Blinking"
+msgstr "Lampeggio"
+
+msgid "One after the other"
+msgstr "Una dopo l'altra"
+
+msgid "Slow"
+msgstr "Lento"
+
+msgid "Medium"
+msgstr "Medio"
+
+msgid "Fast"
+msgstr "Veloce"
+
+msgid "As the device has it"
+msgstr "Come le tiene il dispositivo"
+
+msgid "The colour"
+msgstr "Il colore"
+
+msgid "The second colour"
+msgstr "Il secondo colore"
+
+msgid "The lights are told by the regulator, which is off: turn it on under \"Other hardware\"."
+msgstr "Le luci le comanda il regolatore, che è spento: accendilo sotto «Altro hardware»."
+
+msgid "The device runs the effect by itself, and the regulator tells it again at every start. "
+"A light left \"as the device has it\" is not touched."
+msgstr "L'effetto lo esegue il dispositivo da solo, e il regolatore glielo ripete a ogni avvio. "
+"Una luce lasciata «come la tiene il dispositivo» non viene toccata."
+
+msgid "Lights"
+msgstr "Luci"

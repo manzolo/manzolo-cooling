@@ -62,6 +62,23 @@ gboolean     mc_profile_parse (const gchar *name, McProfile *profile);
 /* By how many degrees the profile moves the curves. */
 gint         mc_profile_shift (McProfile profile);
 
+/* A channel of lights: the effect its device runs by itself. */
+typedef struct
+{
+  gchar *id;
+  gint   mode;         /* an index of mc_light_modes */
+  guint8 color[3];     /* red, green, blue */
+  guint8 color2[3];    /* for the effects between two colours */
+  gint   speed;        /* 0 fast, 1 medium, 2 slow */
+  gint   leds;         /* how many lights of the channel, from the first */
+} McLight;
+
+/* "off", "fixed", "rainbow", ...: NULL at the end. */
+extern const gchar *const mc_light_modes[];
+extern const gchar *const mc_light_speeds[];
+/* "#rrggbb" */
+gboolean mc_colour_parse (const gchar *text, guint8 colour[3]);
+
 typedef struct
 {
   McProfile profile;
@@ -72,6 +89,7 @@ typedef struct
   gint load_ahead;      /* degrees a busy processor or card is taken to be hotter */
   GPtrArray *curves;
   GPtrArray *channels;
+  GPtrArray *lights;    /* of McLight; a light that is not here is left as it is */
 } McConfig;
 
 /* A pump is never below this, whatever is written. */

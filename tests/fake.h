@@ -113,6 +113,30 @@ fake_machine (void)
     g_assert_cmpint (symlink ("../devices/pci0000:00/0000:00:14.0/usb2/2-5/host6/block/sdd", sdd), ==, 0);
     g_assert_true (g_file_set_contents (vendor, "Fake Boards Inc.\n", -1, NULL));
     g_setenv ("MANZOLO_COOLING_SYS", sys, TRUE);
+    /* lights: a Lighting Node Pro, and a Commander Pro, which is not driven as one */
+    {
+      gchar *dev = g_build_filename (root, "dev", NULL);
+      gchar *node = g_build_filename (dev, "hidraw4", NULL);
+      gchar *lnp = g_build_filename (sys, "class", "hidraw", "hidraw4", "device", NULL);
+      gchar *cpro = g_build_filename (sys, "class", "hidraw", "hidraw3", "device", NULL);
+      gchar *lnp_file = g_build_filename (lnp, "uevent", NULL), *cpro_file = g_build_filename (cpro, "uevent", NULL);
+
+      g_assert_cmpint (g_mkdir_with_parents (dev, 0755), ==, 0);
+      g_assert_cmpint (g_mkdir_with_parents (lnp, 0755), ==, 0);
+      g_assert_cmpint (g_mkdir_with_parents (cpro, 0755), ==, 0);
+      g_assert_true (g_file_set_contents (node, "", 0, NULL));
+      g_assert_true (g_file_set_contents (lnp_file, "DRIVER=hid-generic\nHID_ID=0003:00001B1C:00000C0B\n"
+                                          "HID_NAME=Corsair Lighting Node PRO\nHID_UNIQ=FAKE01\n", -1, NULL));
+      g_assert_true (g_file_set_contents (cpro_file, "DRIVER=corsair-cpro\nHID_ID=0003:00001B1C:00000C10\n"
+                                          "HID_NAME=Corsair Commander PRO\nHID_UNIQ=\n", -1, NULL));
+      g_setenv ("MANZOLO_COOLING_DEV", dev, TRUE);
+      g_free (cpro_file);
+      g_free (lnp_file);
+      g_free (cpro);
+      g_free (lnp);
+      g_free (node);
+      g_free (dev);
+    }
     g_free (vendor);
     g_free (sda);
     g_free (sdd);

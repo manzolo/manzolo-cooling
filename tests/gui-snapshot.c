@@ -269,7 +269,11 @@ on_step (gpointer data)
       break;
     case 12:  /* the regulator, the fan of the board, the SATA disk nobody reads */
       CHECK (children (named ("more")) == 3);
+      /* the two channels of the lights, as their device has them; one is given a colour */
+      CHECK (children (named ("lights")) == 2);
+      CHECK (!in_file ("[light "));
       snapshot ("08-other-hardware.png");
+      gtk_combo_box_set_active_id (GTK_COMBO_BOX (named ("light-corsair-lnp@FAKE01/led2")), "rainbow");
       /* a button in the place of two commands: the module of the disks */
       gtk_button_clicked (GTK_BUTTON (named ("more-module-on-drivetemp")));
       break;
@@ -295,6 +299,17 @@ on_step (gpointer data)
       break;
     case 16:
       CHECK (in_file ("[channel nct6798/pwm3]"));
+      CHECK (in_file ("[light corsair-lnp@FAKE01/led2]") && in_file ("mode=rainbow"));
+      CHECK (!in_file ("led1]"));
+      {
+        gchar *device = g_build_filename (root, "dev", "hidraw4", NULL), *bytes = NULL;
+        gsize length = 0;
+
+        g_file_get_contents (device, &bytes, &length, NULL);
+        CHECK (length == 5 * 65);       /* told to the device, once */
+        g_free (bytes);
+        g_free (device);
+      }
       CHECK (fake_get (root, "hwmon7", "pwm3_enable") == 1);
       CHECK (children (named ("fans")) == 4);
       /* what was turned on from here can be turned off from here */

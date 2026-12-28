@@ -20,6 +20,10 @@
  *   pump CHANNEL true|false     it is a pump: never stopped, never below 30%
  *   adopt FAN                   a fan nobody drives becomes a channel: on the
  *                               first curve, never below 30% until told more
+ *   light ID MODE [#RRGGBB [#RRGGBB [SPEED]]]   the effect of a channel of
+ *                               lights: off, fixed, rainbow, shift, pulse,
+ *                               wave, visor, marquee, blink, sequential;
+ *                               fast, medium, slow
  *   drop CHANNEL                the regulator leaves it: at the safe speed,
  *                               and back to who drove it before
  *
