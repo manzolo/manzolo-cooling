@@ -23,10 +23,14 @@ typedef struct
 /* The lights of the memory (Corsair Vengeance RGB Pro, DDR4, on the SMBus
  * of an Intel board) are looked for only after this was called with TRUE:
  * looking means asking on the bus the memory tells its timings on, and that
- * is done on nobody's machine without being asked. They take one colour,
- * told directly: nothing is saved in the module, whose own brightness is
- * not touched (when another program left it at nothing they stay dark). */
+ * is done on nobody's machine without being asked. Each module is a light
+ * of its own. The effect is saved in the module, which runs it by itself;
+ * MANZOLO_COOLING_STATE takes the place of /var/lib/manzolo-cooling, where
+ * what was saved is remembered. A brightness the module keeps apart is not
+ * touched (when another program left it at nothing they stay dark). */
 void mc_lights_memory (gboolean wanted);
+/* Whether the modules of memory have that effect (an index of mc_light_modes). */
+gboolean mc_light_memory_can (gint mode);
 /* What there is to say on the page of the other hardware: a bus where the
  * memory could be asked, and how many modules answered. */
 void mc_lights_memory_state (gboolean *bus, guint *modules);

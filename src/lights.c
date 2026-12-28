@@ -103,13 +103,38 @@ memory_scan (const gchar *sys, const gchar *dev, gboolean *bus_there)
   if (memory_found.n_modules == 0)
     return NULL;
   port = g_new0 (McLightPort, 1);
-  port->id = g_strdup ("corsair-dimm");
-  port->label = g_strdup_printf ("Corsair memory with lights, %u modules", memory_found.n_modules);
-  port->node = g_strdup (memory_found.node);
-  port->channel = -1;
   port->n_modules = memory_found.n_modules;
   memcpy (port->modules, memory_found.modules, sizeof port->modules);
+  port->node = g_strdup (memory_found.node);
   return port;
+}
+
+/* One light for each module that answered, named by its place among the
+ * four: "corsair-dimm/1" is the one whose SPD is at 0x50. */
+static void
+memory_ports (GPtrArray *ports, const gchar *sys, const gchar *dev)
+{
+  gboolean bus;
+  McLightPort *found = memory_scan (sys, dev, &bus);
+  guint n;
+
+  for (n = 0; found != NULL && n < found->n_modules; n++)
+    {
+      McLightPort *port = g_new0 (McLightPort, 1);
+
+      port->id = g_strdup_printf ("corsair-dimm/%d", found->modules[n] - 0x58 + 1);
+      port->label = g_strdup_printf ("Corsair memory with lights, module %d", found->modules[n] - 0x58 + 1);
+      port->node = g_strdup (found->node);
+      port->channel = -1;
+      port->modules[0] = found->modules[n];
+      port->n_modules = 1;
+      g_ptr_array_add (ports, port);
+    }
+  if (found != NULL)
+    {
+      g_free (found->node);
+      g_free (found);
+    }
 }
 
 static McLightPort *
@@ -191,8 +216,6 @@ mc_lights_memory_state (gboolean *bus, guint *modules)
   *modules = port != NULL ? port->n_modules : 0;
   if (port != NULL)
     {
-      g_free (port->id);
-      g_free (port->label);
       g_free (port->node);
       g_free (port);
     }
@@ -279,13 +302,7 @@ mc_lights_scan (void)
     }
   g_ptr_array_free (names, TRUE);
   g_free (folder);
-  {
-    gboolean bus;
-    McLightPort *memory = memory_scan (sys, dev, &bus);
-
-    if (memory != NULL)
-      g_ptr_array_add (ports, memory);
-  }
+  memory_ports (ports, sys, dev);
   return ports;
 }
 
@@ -342,51 +359,189 @@ crc8 (const guint8 *data, gsize length)
   return crc;
 }
 
-/* The memory: one colour for the ten lights of each module, in one write
- * (register 0x31: ten, the colours, their checksum). "Off" is black. The
- * brightness is in the colour: the one the module keeps is not known how
- * to tell. A file that is no device (a test) gets the place and the write. */
+/* What the modules of memory call the effects, in the order of
+ * mc_light_modes (0xff: they have no such effect), and the direction each is
+ * given. The values are those the OpenRGB project documents for the Corsair
+ * DRAM controller; the speeds there go the other way round (0 is slow). */
+static const guint8 memory_codes[] = { 0x10, 0x10, 0x03, 0x00, 0x01, 0x04, 0x05, 0x07, 0xff, 0x09 };
+static const guint8 memory_directions[] = { 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x03, 0x03, 0x00, 0x03 };
+
+gboolean
+mc_light_memory_can (gint mode)
+{
+  return mode >= 0 && mode < (gint) G_N_ELEMENTS (memory_codes) && memory_codes[mode] != 0xff;
+}
+
+static gboolean memory_only_changed = FALSE;
+
+static gchar *
+memory_state_path (void)
+{
+  const gchar *folder = g_getenv ("MANZOLO_COOLING_STATE") != NULL ? g_getenv ("MANZOLO_COOLING_STATE") : "/var/lib/manzolo-cooling";
+
+  return g_build_filename (folder, "memory-lights", NULL);
+}
+
+/* What was saved last in the module at that place, as text; NULL when
+ * nothing is known. What a module holds cannot be read without harm (the
+ * reading leaves its lights dark), so it is remembered here. */
+static gchar *
+memory_saved (guint8 place)
+{
+  GKeyFile *file = g_key_file_new ();
+  gchar *path = memory_state_path (), *key = g_strdup_printf ("0x%02x", place), *value = NULL;
+
+  if (g_key_file_load_from_file (file, path, G_KEY_FILE_NONE, NULL))
+    value = g_key_file_get_string (file, "saved", key, NULL);
+  g_free (key);
+  g_free (path);
+  g_key_file_free (file);
+  return value;
+}
+
+static void
+memory_remember (guint8 place, const gchar *value)
+{
+  GKeyFile *file = g_key_file_new ();
+  gchar *path = memory_state_path (), *key = g_strdup_printf ("0x%02x", place), *folder = g_path_get_dirname (path);
+
+  g_key_file_load_from_file (file, path, G_KEY_FILE_NONE, NULL);
+  g_key_file_set_string (file, "saved", key, value);
+  g_mkdir_with_parents (folder, 0755);
+  g_key_file_save_to_file (file, path, NULL);
+  g_free (folder);
+  g_free (key);
+  g_free (path);
+  g_key_file_free (file);
+}
+
+static gboolean
+memory_byte (gint fd, guint8 command, guint8 value)
+{
+  union i2c_smbus_data data;
+
+  data.byte = value;
+  return smbus (fd, I2C_SMBUS_WRITE, command, I2C_SMBUS_BYTE_DATA, &data);
+}
+
+/* One of the two things a module keeps (1: the effect, 2: the colour of
+ * each light): the bytes one by one, the checksum the module made of them
+ * read back, and only then the word to keep them. While it keeps them the
+ * module does not answer for a moment. A file that is no device (a test)
+ * gets the place, which of the two, and the bytes. */
+static gboolean
+memory_save (gint fd, gboolean device, guint8 place, guint8 which, const guint8 *bytes, gsize length, GError **error)
+{
+  union i2c_smbus_data data;
+  gboolean ok;
+  gsize i;
+  gint tries;
+
+  if (!device)
+    {
+      guint8 head[2] = { place, which };
+
+      ok = write (fd, head, sizeof head) == sizeof head && write (fd, bytes, length) == (gssize) length;
+    }
+  else
+    {
+      ok = ioctl (fd, I2C_SLAVE, place) == 0 && memory_byte (fd, 0x0b, 0x00) && memory_byte (fd, 0x21, 0x00);
+      for (i = 0; ok && i < length; i++)
+        ok = memory_byte (fd, 0x20, bytes[i]);
+      ok = ok && smbus (fd, I2C_SMBUS_READ, 0x42, I2C_SMBUS_BYTE_DATA, &data);
+      if (ok && (data.byte & 0xff) != crc8 (bytes, length))
+        {
+          g_set_error (error, G_FILE_ERROR, G_FILE_ERROR_IO, "the module at 0x%02x did not hear the bytes as they were sent: nothing was saved", place);
+          return FALSE;
+        }
+      ok = ok && memory_byte (fd, 0x82, which);
+      /* busy (a bit of 0x30), or silent, while it keeps them */
+      for (tries = 0; ok && tries < 40; tries++)
+        {
+          g_usleep (50000);
+          if (smbus (fd, I2C_SMBUS_READ, 0x30, I2C_SMBUS_BYTE_DATA, &data) && (data.byte & 0x08) == 0)
+            break;
+        }
+    }
+  if (!ok && error != NULL && *error == NULL)
+    g_set_error (error, G_FILE_ERROR, g_file_error_from_errno (errno), "the module at 0x%02x did not take the effect: %s",
+                 place, g_strerror (errno));
+  return ok;
+}
+
+/* The memory: the effect is saved in the module, which then runs it by
+ * itself, also at the next start and under another system. So it is written
+ * only when it is not what was saved last. "Off" is a fixed black. The
+ * brightness goes with the effect; the one a module keeps apart, which
+ * another program may have left at nothing, is not known how to tell. */
 static gboolean
 memory_apply (const McLightPort *port, const McLight *light, GError **error)
 {
-  guint8 packet[32] = { 0x0a };
+  guint8 effect[20] = { 0 }, colours[40];
+  guint8 bright = (guint8) (light->brightness * 255 / 100);
+  GString *text = g_string_new (NULL);
   struct stat what;
-  gboolean device, ok = TRUE;
-  gint fd = open (port->node, O_RDWR | O_APPEND | O_CLOEXEC);
+  gboolean device, ok = TRUE, fixed = light->mode <= 1;
   guint n, led;
+  gint fd;
 
+  if (!mc_light_memory_can (light->mode))
+    {
+      g_string_free (text, TRUE);
+      g_set_error (error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "the memory has no such effect");
+      return FALSE;
+    }
+  effect[0] = memory_codes[light->mode];
+  effect[1] = (guint8) (2 - light->speed);
+  effect[2] = 0x01;                          /* the colours given, not some of its own */
+  effect[3] = memory_directions[light->mode];
+  memcpy (effect + 4, light->color, 3);
+  effect[7] = bright;
+  memcpy (effect + 8, light->color2, 3);
+  effect[11] = bright;
+  for (led = 0; led < 10; led++)
+    {
+      for (n = 0; n < 3; n++)
+        colours[led * 4 + n] = light->mode == 0 ? 0 : (guint8) (light->color[n] * light->brightness / 100);
+      colours[led * 4 + 3] = 0xff;
+    }
+  if (fixed)
+    {
+      /* one colour: it is in the colours of the lights, not in the effect */
+      memset (effect + 4, 0, 3);
+      memcpy (effect + 4, colours, 3);
+      effect[7] = 0xff;
+      memset (effect + 8, 0, 3);
+      effect[11] = 0xff;
+    }
+  for (n = 0; n < sizeof effect; n++)
+    g_string_append_printf (text, "%02x", effect[n]);
+  for (n = 0; fixed && n < sizeof colours; n++)
+    g_string_append_printf (text, "%02x", colours[n]);
+
+  fd = open (port->node, O_RDWR | O_APPEND | O_CLOEXEC);
   if (fd < 0)
     {
+      g_string_free (text, TRUE);
       g_set_error (error, G_FILE_ERROR, g_file_error_from_errno (errno), "%s: %s", port->node, g_strerror (errno));
       return FALSE;
     }
   device = fstat (fd, &what) == 0 && S_ISCHR (what.st_mode);
-  for (led = 0; led < 10 && light->mode != 0; led++)
-    for (n = 0; n < 3; n++)
-      packet[1 + led * 3 + n] = (guint8) (light->color[n] * light->brightness / 100);
-  packet[31] = crc8 (packet, 31);
   for (n = 0; ok && n < port->n_modules; n++)
     {
-      if (device)
-        {
-          union i2c_smbus_data data;
+      gchar *before = memory_saved (port->modules[n]);
 
-          data.block[0] = sizeof packet;
-          memcpy (data.block + 1, packet, sizeof packet);
-          ok = ioctl (fd, I2C_SLAVE, port->modules[n]) == 0
-               && smbus (fd, I2C_SMBUS_WRITE, 0x31, I2C_SMBUS_BLOCK_DATA, &data);
-        }
-      else
+      if (!memory_only_changed || g_strcmp0 (before, text->str) != 0)
         {
-          guint8 head[2] = { port->modules[n], 0x31 };
-
-          ok = write (fd, head, sizeof head) == sizeof head && write (fd, packet, sizeof packet) == sizeof packet;
+          ok = (!fixed || memory_save (fd, device, port->modules[n], 2, colours, sizeof colours, error))
+               && memory_save (fd, device, port->modules[n], 1, effect, sizeof effect, error);
+          if (ok)
+            memory_remember (port->modules[n], text->str);
         }
-      if (!ok)
-        g_set_error (error, G_FILE_ERROR, g_file_error_from_errno (errno), "the module at 0x%02x did not take the colour: %s",
-                     port->modules[n], g_strerror (errno));
+      g_free (before);
     }
   close (fd);
+  g_string_free (text, TRUE);
   return ok;
 }
 
@@ -459,14 +614,26 @@ mc_lights_apply_all (const McConfig *config)
 
       if (light->mode < 0)
         continue;     /* only a name */
-      if (port == NULL && strcmp (light->id, "corsair-dimm") == 0 && !config->memory_lights)
+      if (port == NULL && g_str_has_prefix (light->id, "corsair-dimm/") && !config->memory_lights)
         continue;     /* not looked for any more */
       if (port == NULL)
         mc_log ("light %s: not found", light->id);
-      else if (!mc_light_apply (port, light, &error))
+      else
         {
-          mc_log ("light %s: %s", light->id, error->message);
-          g_clear_error (&error);
+          McLight dark = *light;
+          gboolean done;
+
+          /* all of them off: dark now, and what each was given is kept */
+          dark.mode = 0;
+          /* the memory keeps what it was told: not written again when it is the same */
+          memory_only_changed = TRUE;
+          done = mc_light_apply (port, config->lights_off ? &dark : light, &error);
+          memory_only_changed = FALSE;
+          if (!done)
+            {
+              mc_log ("light %s: %s", light->id, error->message);
+              g_clear_error (&error);
+            }
         }
     }
   g_ptr_array_free (ports, TRUE);

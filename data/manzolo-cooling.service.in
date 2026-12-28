@@ -16,6 +16,8 @@ RestartPreventExitStatus=78
 RestartSec=5
 WatchdogSec=60
 RuntimeDirectory=manzolo-cooling
+# What was saved last in the modules of memory with lights.
+StateDirectory=manzolo-cooling
 ProtectHome=true
 PrivateTmp=true
 NoNewPrivileges=true

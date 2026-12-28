@@ -293,7 +293,7 @@ McConfig *
 mc_config_parse (const gchar *text, GError **error)
 {
   static const gchar *const light_keys[] = { "name", "icon", "mode", "color", "color2", "speed", "leds", "brightness", NULL };
-  static const gchar *const daemon_keys[] = { "profile", "interval", "failsafe", "down-deadband", "down-delay", "load-ahead", "memory-lights", NULL };
+  static const gchar *const daemon_keys[] = { "profile", "interval", "failsafe", "down-deadband", "down-delay", "load-ahead", "memory-lights", "lights-off", NULL };
   static const gchar *const curve_keys[] = { "sensors", "points", "critical", "load", NULL };
   static const gchar *const channel_keys[] = { "name", "mode", "manual", "curves", "min", "pump", NULL };
   McConfig *config = g_new0 (McConfig, 1);
@@ -343,6 +343,7 @@ mc_config_parse (const gchar *text, GError **error)
       if (strcmp (group, "daemon") == 0)
         {
           config->memory_lights = g_key_file_get_boolean (file, group, "memory-lights", NULL);
+          config->lights_off = g_key_file_get_boolean (file, group, "lights-off", NULL);
           gchar *profile = g_key_file_get_string (file, group, "profile", NULL);
 
           if (profile != NULL && !mc_profile_parse (g_strstrip (profile), &config->profile))
@@ -396,7 +397,7 @@ mc_config_parse (const gchar *text, GError **error)
             }
           if (right && color == NULL)
             memset (light->color, 0xff, 3);
-          right = right && get_number (file, group, "leds", 204, 1, 204, &light->leds, error)
+          right = right && get_number (file, group, "leds", MC_LIGHT_LEDS, 1, 204, &light->leds, error)
                   && get_number (file, group, "brightness", 100, 0, 100, &light->brightness, error);
           g_free (mode);
           g_free (speed);

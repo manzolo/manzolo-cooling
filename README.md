@@ -45,7 +45,7 @@ restart.
   Commander Pro. An effect (one colour, rainbow, breathing, ...), one or two
   colours, a speed, a brightness; the device runs it by itself and the
   regulator tells it again at every start. A light nobody has set is not
-  touched. Each channel can be given a name, a drawing and its number of LEDs: a strip told of more LEDs than it has may leave a part of itself deaf. The memory with lights (Corsair Vengeance RGB Pro, DDR4, Intel boards) takes one colour, and is looked for only when you ask under "Other hardware": the colour is told directly and not saved in the modules. The lights of the board are not driven.
+  touched. Each channel can be given a name, a drawing and its number of LEDs: a strip told of many more LEDs than it has may leave a part of itself deaf, so a channel nobody has counted is taken to have 40. The memory with lights (Corsair Vengeance RGB Pro, DDR4, Intel boards) is looked for only when you ask under "Other hardware"; each module is then a light of its own, whose effect is saved in the module and written again only when it changes. One button turns every light off, and on again as it was. The lights of the board are not driven.
 - **NVIDIA**: temperature, fan, watts and load of each card, read through
   the library of the driver when there is one.
 - **Other hardware**: the regulator itself, on and off with a button; what
@@ -126,7 +126,7 @@ An example with a Commander Pro and a water loop is in
 A Debian package (Debian 13, Ubuntu 26.04 and newer), built by `make deb`:
 
 ```sh
-sudo apt install ./manzolo-cooling_0.5.2_amd64.deb
+sudo apt install ./manzolo-cooling_0.5.3_amd64.deb
 ```
 
 The panel is in the menu as "Manzolo Cooling". The package neither enables

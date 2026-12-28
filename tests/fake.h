@@ -161,6 +161,12 @@ fake_machine (void)
         g_free (bus);
         g_free (i2c);
       }
+      {
+        gchar *state = g_build_filename (root, "state", NULL);
+
+        g_setenv ("MANZOLO_COOLING_STATE", state, TRUE);
+        g_free (state);
+      }
       g_setenv ("MANZOLO_COOLING_DEV", dev, TRUE);
       g_free (cpro_file);
       g_free (lnp_file);

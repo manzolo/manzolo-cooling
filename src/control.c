@@ -195,7 +195,7 @@ lights (GKeyFile *file, const McConfig *config)
           g_free (second);
           g_free (first);
         }
-      g_key_file_set_integer (file, group, "leds", light != NULL ? light->leds : 204);
+      g_key_file_set_integer (file, group, "leds", light != NULL ? light->leds : MC_LIGHT_LEDS);
       g_free (group);
     }
   g_ptr_array_free (ports, TRUE);
@@ -228,8 +228,8 @@ light_command (McEngine *engine, const gchar *path, const gchar *id, const gchar
     answer = g_strdup ("error no such light");
   else if (count < 1 || count > 5)
     answer = g_strdup ("error light: a mode, then one or two colours, a speed and a brightness");
-  else if (port->channel < 0 && strcmp (said[0], "off") != 0 && strcmp (said[0], "fixed") != 0)
-    answer = g_strdup ("error light: the memory takes one colour (fixed) or none (off)");
+  else if (port->channel < 0 && strcmp (said[0], "blink") == 0)
+    answer = g_strdup ("error light: the memory has no such effect");
   else
     {
       const gchar *pairs[] = { "mode", said[0], "color", count > 1 ? said[1] : "#ffffff",
@@ -243,7 +243,9 @@ light_command (McEngine *engine, const gchar *path, const gchar *id, const gchar
           const McLight *light = light_of (mc_engine_config (engine), id);
           GError *error = NULL;
 
-          if (light != NULL && light->mode >= 0 && !mc_light_apply (port, light, &error))
+          /* with all the lights off it is written and kept for when they come back */
+          if (light != NULL && light->mode >= 0 && !mc_engine_config (engine)->lights_off
+              && !mc_light_apply (port, light, &error))
             {
               g_free (answer);
               answer = g_strdup_printf ("error %s", error->message);
@@ -308,7 +310,8 @@ light_leds_command (McEngine *engine, const gchar *path, const gchar *id, const 
           const McLight *light = light_of (mc_engine_config (engine), id);
           GError *error = NULL;
 
-          if (light != NULL && light->mode >= 0 && !mc_light_apply (port, light, &error))
+          if (light != NULL && light->mode >= 0 && !mc_engine_config (engine)->lights_off
+              && !mc_light_apply (port, light, &error))
             {
               g_free (answer);
               answer = g_strdup_printf ("error %s", error->message);
@@ -333,6 +336,7 @@ status_text (McEngine *engine, gboolean may_write)
   g_key_file_set_string (file, "daemon", "version", APP_VERSION);
   g_key_file_set_string (file, "daemon", "profile", mc_profile_name (config->profile));
   g_key_file_set_boolean (file, "daemon", "may-write", may_write);
+  g_key_file_set_boolean (file, "daemon", "lights-off", config->lights_off);
   g_key_file_set_integer (file, "daemon", "interval", config->interval);
   g_key_file_set_integer (file, "daemon", "cpu-load", mc_engine_cpu_load (engine));
 
@@ -574,7 +578,7 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
                           && strcmp (words[0], "adopt") != 0 && strcmp (words[0], "drop") != 0
                           && strcmp (words[0], "light") != 0 && strcmp (words[0], "light-name") != 0
                           && strcmp (words[0], "light-icon") != 0 && strcmp (words[0], "light-leds") != 0
-                          && strcmp (words[0], "memory-lights") != 0))
+                          && strcmp (words[0], "memory-lights") != 0 && strcmp (words[0], "lights") != 0))
     answer = g_strdup ("error not a command");
   else if (!may_write)
     answer = g_strdup ("error you may look, not change: only root and who is in the group sudo can");
@@ -623,6 +627,16 @@ mc_command (McEngine *engine, const gchar *config_path, const gchar *line,
     answer = light_name_command (engine, config_path, "name", words[1], g_strstrip (words[2]), now);
   else if (count == 3 && strcmp (words[0], "light-icon") == 0)
     answer = light_name_command (engine, config_path, "icon", words[1], g_strstrip (words[2]), now);
+  else if (count == 2 && strcmp (words[0], "lights") == 0
+           && (strcmp (words[1], "on") == 0 || strcmp (words[1], "off") == 0))
+    {
+      /* all dark at once, or all as they were given */
+      const gchar *pairs[] = { "lights-off", strcmp (words[1], "off") == 0 ? "true" : "false", NULL };
+
+      answer = change_section (engine, config_path, "daemon", pairs, now);
+      if (strcmp (answer, "ok") == 0)
+        mc_lights_apply_all (mc_engine_config (engine));
+    }
   else if (count == 2 && strcmp (words[0], "memory-lights") == 0
            && (strcmp (words[1], "on") == 0 || strcmp (words[1], "off") == 0))
     {

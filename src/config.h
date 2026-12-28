@@ -76,6 +76,11 @@ typedef struct
   gint   brightness;   /* 0 to 100: the device keeps its own, and it may be 0 */
 } McLight;
 
+/* How many lights a channel is taken to have when nobody has counted them:
+ * four strips of ten. Told of many more than it has (204 is the most), a
+ * strip may leave a part of itself deaf; told of fewer, its end stays as it was. */
+#define MC_LIGHT_LEDS 40
+
 /* "off", "fixed", "rainbow", ...: NULL at the end. */
 extern const gchar *const mc_light_modes[];
 extern const gchar *const mc_light_speeds[];
@@ -95,6 +100,7 @@ typedef struct
   GPtrArray *curves;
   GPtrArray *channels;
   GPtrArray *lights;    /* of McLight; a light that is not here is left as it is */
+  gboolean lights_off;      /* every light that was given an effect is dark, and its effect kept for later */
   gboolean memory_lights;   /* look for the lights of the memory on the SMBus: only when somebody asked */
 } McConfig;
 

@@ -432,8 +432,8 @@ msgstr "Quanti LED ha questo canale. Se un pezzo di striscia non segue gli altri
 msgid "Lights of the memory"
 msgstr "Luci della memoria"
 
-msgid "Some memory has lights that can be given a colour (Corsair Vengeance RGB Pro). To find out, the regulator must ask on the line the memory itself talks on, so it does it only if you say so."
-msgstr "Alcuni banchi di memoria hanno luci a cui si può dare un colore (Corsair Vengeance RGB Pro). Per saperlo il regolatore deve chiedere sulla linea su cui parla la memoria stessa, quindi lo fa solo se lo dici tu."
+msgid "Some memory has lights that can be given an effect (Corsair Vengeance RGB Pro). To find out, the regulator must ask on the line the memory itself talks on, so it does it only if you say so."
+msgstr "Alcuni banchi di memoria hanno luci a cui si può dare un effetto (Corsair Vengeance RGB Pro). Per saperlo il regolatore deve chiedere sulla linea su cui parla la memoria stessa, quindi lo fa solo se lo dici tu."
 
 msgid "_Look for the lights of the memory"
 msgstr "_Cerca le luci della memoria"
@@ -441,14 +441,14 @@ msgstr "_Cerca le luci della memoria"
 msgid "Look for the lights of the memory?"
 msgstr "Cercare le luci della memoria?"
 
-msgid "The regulator asks each module of memory whether it is one of those it knows: two readings, nothing written. If some answer, they appear under \"Lights\", and a colour is sent only when you choose one there. The colour is not saved in the memory."
-msgstr "Il regolatore chiede a ogni banco di memoria se è uno di quelli che conosce: due letture, nessuna scrittura. Se qualcuno risponde, compare sotto «Luci», e un colore viene mandato solo quando lo scegli lì. Il colore non viene salvato nella memoria."
+msgid "The regulator asks each module of memory whether it is one of those it knows: two readings, nothing written. If some answer, each appears under \"Lights\", and an effect is written only when you choose one there. It is saved in the module, which then runs it by itself."
+msgstr "Il regolatore chiede a ogni banco di memoria se è uno di quelli che conosce: due letture, nessuna scrittura. Se qualcuno risponde, ognuno compare sotto «Luci», e un effetto viene scritto solo quando lo scegli lì. Resta salvato nel banco, che poi lo esegue da solo."
 
-msgid "If the lights stay dark with a colour chosen, another program left their brightness at nothing: that can be raised only from the program of who made the memory."
-msgstr "Se le luci restano buie con un colore scelto, un altro programma ha lasciato la loro luminosità a zero: si può rialzare solo dal programma di chi ha fatto la memoria."
+msgid "If the lights stay dark with an effect chosen, another program left their brightness at nothing: that can be raised only from the program of who made the memory."
+msgstr "Se le luci restano buie con un effetto scelto, un altro programma ha lasciato la loro luminosità a zero: si può rialzare solo dal programma di chi ha fatto la memoria."
 
-msgid "%d modules answered: they are under \"Lights\", as \"Memory\"."
-msgstr "Hanno risposto %d banchi: sono sotto «Luci», come «Memoria»."
+msgid "%d modules answered: each is under \"Lights\", as \"Memory 1\", \"Memory 2\"..."
+msgstr "Hanno risposto %d banchi: ognuno è sotto «Luci», come «Memoria 1», «Memoria 2»..."
 
 msgid "No module of memory answered as one with lights the regulator knows."
 msgstr "Nessun banco di memoria ha risposto come uno con luci che il regolatore conosce."
@@ -456,5 +456,20 @@ msgstr "Nessun banco di memoria ha risposto come uno con luci che il regolatore 
 msgid "_Stop looking for the lights of the memory"
 msgstr "_Non cercare più le luci della memoria"
 
-msgid "The colour the memory has now stays until the computer is turned off."
-msgstr "Il colore che la memoria ha adesso resta finché il computer non viene spento."
+msgid "What the memory shows now stays as it is."
+msgstr "Quello che la memoria mostra adesso resta com'è."
+
+msgid "Count them: too many and a part does not follow, too few and the end stays as it was."
+msgstr "Contali: se sono troppi un pezzo non segue, se sono pochi la fine resta com'era."
+
+msgid "Memory %s"
+msgstr "Memoria %s"
+
+msgid "Turn _all the lights off"
+msgstr "Spegni _tutte le luci"
+
+msgid "Turn the lights on _again"
+msgstr "_Riaccendi le luci"
+
+msgid "All off. What you choose here is kept, and shown when you turn them on again."
+msgstr "Tutte spente. Quello che scegli qui viene tenuto, e mostrato quando le riaccendi."
