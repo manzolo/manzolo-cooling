@@ -6,6 +6,7 @@
  *   gui-snapshot OUTPUT_DIR      GUI_DAEMON names manzolo-coolingd
  */
 #include <gtk/gtk.h>
+#include <glib/gstdio.h>
 #include <signal.h>
 #include <sys/prctl.h>
 #include <string.h>
@@ -160,6 +161,55 @@ on_curve (GdkEventType type, gdouble degrees, gdouble percent)
   gdk_event_free (event);
 }
 
+/* Takes every fan away from the machine made of files: what is left is a computer with temperatures only. */
+static void
+no_fans (void)
+{
+  GDir *chips = g_dir_open (root, 0, NULL);
+  const gchar *chip, *file;
+
+  while (chips != NULL && (chip = g_dir_read_name (chips)) != NULL)
+    {
+      gchar *folder = g_build_filename (root, chip, NULL);
+      GDir *files = g_dir_open (folder, 0, NULL);
+
+      while (files != NULL && (file = g_dir_read_name (files)) != NULL)
+        if (g_str_has_prefix (file, "fan") || g_str_has_prefix (file, "pwm"))
+          {
+            gchar *path = g_build_filename (folder, file, NULL);
+
+            g_unlink (path);
+            g_free (path);
+          }
+      if (files != NULL)
+        g_dir_close (files);
+      g_free (folder);
+    }
+  if (chips != NULL)
+    g_dir_close (chips);
+}
+
+/* A computer with temperatures only, and no regulator: the window that opens there */
+static gboolean
+on_bare_step (gpointer data)
+{
+  GtkStack *pages;
+
+  if (++step < 6)
+    return G_SOURCE_CONTINUE;
+  pages = GTK_STACK (named ("pages"));
+  CHECK (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (named ("outer"))), "content") == 0);
+  CHECK (!gtk_widget_get_visible (gtk_stack_get_child_by_name (pages, "fans")));
+  CHECK (!gtk_widget_get_visible (gtk_stack_get_child_by_name (pages, "nvidia")));
+  CHECK (!gtk_widget_get_visible (gtk_stack_get_child_by_name (pages, "curves")));
+  CHECK (g_strcmp0 (gtk_stack_get_visible_child_name (pages), "temperatures") == 0);
+  CHECK (children (named ("sensors")) >= 1);
+  CHECK (gtk_widget_get_visible (gtk_stack_get_child_by_name (pages, "more")));
+  snapshot ("10-no-fans.png");
+  g_application_quit (G_APPLICATION (app));
+  return G_SOURCE_REMOVE;
+}
+
 static gboolean
 on_step (gpointer data)
 {
@@ -233,11 +283,11 @@ on_step (gpointer data)
       break;
     case 7:   /* the half hour has been asked by now */
       snapshot ("04-temperatures.png");
-      gtk_stack_set_visible_child_name (GTK_STACK (named ("pages")), "nvidia");
       break;
     case 8:
-      CHECK (children (named ("gpus")) == 1);
-      snapshot ("05-nvidia.png");
+      /* no card of NVIDIA on this machine: its page is not offered; the fans are there, and theirs is */
+      CHECK (!gtk_widget_get_visible (gtk_stack_get_child_by_name (GTK_STACK (named ("pages")), "nvidia")));
+      CHECK (gtk_widget_get_visible (gtk_stack_get_child_by_name (GTK_STACK (named ("pages")), "fans")));
       gtk_stack_set_visible_child_name (GTK_STACK (named ("pages")), "curves");
       break;
     case 9:   /* the first point of the curve, from 50 degrees and 20% to 60 and 30 */
@@ -358,7 +408,7 @@ static void
 on_activate (GtkApplication *application, gpointer data)
 {
   window = mc_panel_new (application);
-  g_timeout_add (700, on_step, NULL);
+  g_timeout_add (700, data != NULL ? on_bare_step : on_step, NULL);
 }
 
 int
@@ -390,6 +440,22 @@ main (int argc, char **argv)
     g_free (command);
     g_free (etc);
   }
+  if (g_getenv ("GUI_BARE") != NULL)
+    {
+      /* no fan and no regulator: nothing to start, the window looks by itself */
+      no_fans ();
+      socket_path = g_build_filename (root, "socket", NULL);
+      g_setenv ("MANZOLO_COOLING_SOCKET", socket_path, TRUE);
+      mc_language_set ("it");
+      app = gtk_application_new ("it.manzolo.Cooling.Test", G_APPLICATION_NON_UNIQUE);
+      g_signal_connect (app, "activate", G_CALLBACK (on_activate), GINT_TO_POINTER (1));
+      g_application_run (G_APPLICATION (app), 1, argv);
+      g_object_unref (app);
+      fake_remove (root);
+      if (failures == 0)
+        g_print ("the window with no fans: all the checks passed\n");
+      return failures == 0 ? 0 : 1;
+    }
   conf = g_build_filename (root, "cooling.conf", NULL);
   socket_path = g_build_filename (root, "socket", NULL);
   g_assert_true (g_file_set_contents (conf,

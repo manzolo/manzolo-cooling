@@ -881,6 +881,27 @@ groups_of (GKeyFile *status, const gchar *prefix)
   return (gchar **) g_ptr_array_free (found, FALSE);
 }
 
+/* A page for hardware this computer does not have is not shown; if it was the one in front, the first that is left comes forward */
+static void
+page_shown (Panel *panel, const gchar *name, gboolean shown)
+{
+  GtkStack *stack = GTK_STACK (panel->stack);
+  GtkWidget *page = gtk_stack_get_child_by_name (stack, name);
+  GList *pages, *l;
+
+  gtk_widget_set_visible (page, shown);
+  if (shown || gtk_stack_get_visible_child (stack) != page)
+    return;
+  pages = gtk_container_get_children (GTK_CONTAINER (stack));
+  for (l = pages; l != NULL; l = l->next)
+    if (gtk_widget_get_visible (l->data))
+      {
+        gtk_stack_set_visible_child (stack, l->data);
+        break;
+      }
+  g_list_free (pages);
+}
+
 static void
 fill_fans (Panel *panel, GKeyFile *status)
 {
@@ -908,6 +929,7 @@ fill_fans (Panel *panel, GKeyFile *status)
   for (i = 0; groups[i] != NULL; i++)
     row_fill (g_hash_table_lookup (panel->rows, groups[i] + strlen (prefix)), status, groups[i]);
   g_free (key);
+  page_shown (panel, "fans", groups[0] != NULL);
   g_strfreev (groups);
 }
 
@@ -2042,9 +2064,8 @@ fill_gpus (Panel *panel, GKeyFile *status)
                           dim_label (_("The card drives its own fan. The fans of the case follow its temperature when a curve looks at it.")),
                           FALSE, FALSE, 0);
     }
-  if (!any)
-    gtk_box_pack_start (GTK_BOX (panel->gpus), dim_label (_("No NVIDIA card answers on this computer.")), FALSE, FALSE, 0);
   gtk_widget_show_all (panel->gpus);
+  page_shown (panel, "nvidia", any);
   g_strfreev (groups);
 }
 

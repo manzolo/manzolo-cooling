@@ -66,9 +66,6 @@ msgstr "Carico"
 msgid "The card drives its own fan. The fans of the case follow its temperature when a curve looks at it."
 msgstr "La scheda comanda da sé la sua ventola. Le ventole del case seguono la sua temperatura quando una curva la guarda."
 
-msgid "No NVIDIA card answers on this computer."
-msgstr "Nessuna scheda NVIDIA risponde su questo computer."
-
 msgid "30 minutes ago"
 msgstr "30 minuti fa"
 
