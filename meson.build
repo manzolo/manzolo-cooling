@@ -1,5 +1,5 @@
 project('manzolo-cooling', 'c',
-  version: '0.5.5',
+  version: '0.5.6',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [

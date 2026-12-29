@@ -292,6 +292,38 @@ main (int argc, char **argv)
   g_assert_cmpint (CASE, ==, 60);
   mc_engine_free (engine);
 
+  /* --- a curve of a card that is not in this computer (no NVIDIA, or a
+   *     driver that does not answer): the fan that has another curve
+   *     follows that one, the fan that has only it goes to the safe speed.
+   *     The counterproof is above: a sensor of a chip that IS here and
+   *     cannot be read puts both at the safe speed. --- */
+  cpu ("40000");
+  engine = engine_with ("[curve disk]\nsensors=nvme@nvme0/temp1;nvme@nvme1/temp1",
+                        "[curve disk]\nsensors=nvidia0/temp1");
+  mc_engine_tick (engine, 0);
+  g_assert_cmpint (FRONT, ==, 20);
+  g_assert_cmpint (CASE, ==, 20);
+  cpu ("58000");
+  mc_engine_tick (engine, 5);
+  g_assert_cmpint (CASE, ==, 33);
+  cpu ("40000");
+  mc_engine_free (engine);
+  {
+    GString *changed = g_string_new (text);
+    McConfig *config;
+
+    g_string_replace (changed, "sensors=nvme@nvme0/temp1;nvme@nvme1/temp1", "sensors=nvidia0/temp1", 1);
+    g_string_replace (changed, "curves=cpu;disk", "curves=disk", 1);
+    config = mc_config_parse (changed->str, NULL);
+    g_assert_nonnull (config);
+    engine = mc_engine_new (config, root, FALSE);
+    g_string_free (changed, TRUE);
+    mc_engine_tick (engine, 0);
+    g_assert_cmpint (FRONT, ==, 20);
+    g_assert_cmpint (CASE, ==, 60);
+    mc_engine_free (engine);
+  }
+
   /* --- a fan the firmware drives: taken when it is in the configuration,
    *     given back on leaving --- */
   engine = engine_with ("[channel corsaircpro/pwm1]", "[channel nct6798/pwm3]");

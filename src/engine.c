@@ -33,7 +33,8 @@ typedef struct
 /* What a curve saw at the last tick, and in the last half hour. */
 typedef struct
 {
-  gint     duty;            /* -1: none of its sensors could be read */
+  gint     duty;            /* -1: none of its sensors could be read; -2: what
+                             * they belong to is not in this computer */
   gdouble  hottest;
   gboolean critical;
   gboolean ahead;           /* its processor or card is busy */
@@ -154,12 +155,34 @@ floor_of (const McChannel *channel)
   return channel->pump ? MAX (channel->min, MC_PUMP_FLOOR) : channel->min;
 }
 
-/* The speed a curve asks for now, -1 when none of its sensors can be read.
- * `hottest` is what it saw. */
+/* Whether the thing a sensor belongs to ("nvidia0" of "nvidia0/temp1") has
+ * anything at all in the inventory. */
+static gboolean
+chip_is_here (McEngine *engine, const gchar *id)
+{
+  const gchar *slash = strchr (id, '/');
+  gsize        length = slash != NULL ? (gsize) (slash - id) + 1 : strlen (id);
+  guint        i;
+
+  for (i = 0; i < engine->inventory->sensors->len; i++)
+    {
+      const McSensor *sensor = engine->inventory->sensors->pdata[i];
+
+      if (strncmp (sensor->id, id, length) == 0)
+        return TRUE;
+    }
+  return FALSE;
+}
+
+/* The speed a curve asks for now, -1 when none of its sensors can be read,
+ * -2 when there is nothing to read: the card or the chip they belong to is
+ * not in this computer (no card, or a driver that does not answer). The
+ * first is a danger, and its fans go to the safe speed; the second leaves
+ * the fans to their other curves. `hottest` is what it saw. */
 static gint
 curve_duty (McEngine *engine, const McCurve *curve, gdouble *hottest, gboolean *critical, gint ahead)
 {
-  gboolean seen = FALSE;
+  gboolean seen = FALSE, here = FALSE;
   guint i;
 
   *hottest = 0;
@@ -171,8 +194,10 @@ curve_duty (McEngine *engine, const McCurve *curve, gdouble *hottest, gboolean *
       if (sensor == NULL)
         {
           engine->stale = TRUE;
+          here = here || chip_is_here (engine, curve->sensors[i]);
           continue;
         }
+      here = TRUE;
       if (!mc_sensor_read (sensor, &celsius))
         {
           /* it may be back under another name, or need to be asked anew */
@@ -187,8 +212,10 @@ curve_duty (McEngine *engine, const McCurve *curve, gdouble *hottest, gboolean *
   if (!seen)
     {
       if (g_hash_table_add (engine->blind, g_strdup (curve->name)))
-        mc_log ("curve %s: none of its sensors can be read, its fans go to the safe speed", curve->name);
-      return -1;
+        mc_log (here ? "curve %s: none of its sensors can be read, its fans go to the safe speed"
+                     : "curve %s: what its sensors belong to is not here; its fans follow their other curves, "
+                       "the safe speed if they have none", curve->name);
+      return here ? -1 : -2;
     }
   if (g_hash_table_remove (engine->blind, curve->name))
     mc_log ("curve %s: its sensors can be read again", curve->name);
@@ -272,7 +299,7 @@ tick_channel (McEngine *engine, const McChannel *channel, gint64 now)
   State *state = state_of (engine, channel->id);
   McFan *fan = mc_inventory_fan (engine->inventory, channel->id);
   gchar *why = NULL;
-  gboolean critical = FALSE, blind = FALSE, apply = FALSE, at_once = FALSE;
+  gboolean critical = FALSE, blind = FALSE, absent = FALSE, apply = FALSE, at_once = FALSE;
   gint target = -1;
   GError *error = NULL;
   guint i;
@@ -304,7 +331,9 @@ tick_channel (McEngine *engine, const McChannel *channel, gint64 now)
 
       if (seen->critical)
         critical = TRUE;
-      if (seen->duty < 0)
+      if (seen->duty == -2)
+        absent = TRUE;
+      else if (seen->duty < 0)
         blind = TRUE;
       else if (seen->duty > target)
         {
@@ -313,6 +342,10 @@ tick_channel (McEngine *engine, const McChannel *channel, gint64 now)
           why = g_strdup_printf ("%s %.0f°C%s", channel->curves[i], seen->hottest, seen->ahead ? ", busy" : "");
         }
     }
+
+  /* nothing to read, and no other curve that sees: as one that is blind */
+  if (absent && target < 0)
+    blind = TRUE;
 
   if (channel->manual)
     {

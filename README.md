@@ -79,6 +79,11 @@ Safety:
 
 - a curve that cannot read any of its sensors puts its fans at the
   `failsafe` speed (60%);
+- a curve whose sensors belong to something that is not in the computer
+  (no NVIDIA card, or a driver that does not answer after an update, until
+  the restart) is another thing: its fans follow their other curves, and
+  go to the `failsafe` speed only if they have none. The fans of the case
+  then no longer follow the heat of that card;
 - at the `critical` temperature of a curve its fans go to 100%, by hand
   too;
 - a channel never goes below its `min`; a channel marked `pump=true` is
@@ -128,7 +133,7 @@ An example with a Commander Pro and a water loop is in
 A Debian package (Debian 13, Ubuntu 26.04 and newer), built by `make deb`:
 
 ```sh
-sudo apt install ./manzolo-cooling_0.5.5_amd64.deb
+sudo apt install ./manzolo-cooling_0.5.6_amd64.deb
 ```
 
 The panel is in the menu as "Manzolo Cooling". The package neither enables
